@@ -163,6 +163,31 @@ describe("resolveShareLink", () => {
       },
     );
   });
+
+  test("retries with the next user agent when the first lands on a bot wall", async () => {
+    const seenUserAgents: (string | null)[] = [];
+    await withServer(
+      (req) => {
+        seenUserAgents.push(req.headers.get("user-agent"));
+        // a desktop-browser ua gets a client-rendered shell page with no post
+        // data instead of a redirect; the resolver must move on to the next ua
+        return req.headers.get("user-agent") === "facebookexternalhit/1.1"
+          ? new Response("<html><body>log in to continue</body></html>", {
+              headers: { "content-type": "text/html" },
+            })
+          : new Response(null, {
+              status: 302,
+              headers: {
+                location: "https://www.instagram.com/reel/DfuaVq1sMWT/",
+              },
+            });
+      },
+      async (base) => {
+        expect(await resolveShareLink(`${base}/share/x`)).toBe("DfuaVq1sMWT");
+        expect(seenUserAgents[0]).toBe("facebookexternalhit/1.1");
+      },
+    );
+  });
 });
 
 describe("isInstagramShareLink", () => {

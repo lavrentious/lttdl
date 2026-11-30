@@ -34,8 +34,16 @@ const POST_SECTIONS = new Set(["p", "reel", "reels", "tv"]);
 const SHORTCODE_PATTERN = /^[A-Za-z0-9_-]+$/;
 const SHARE_LINK_TIMEOUT_MS = 10_000;
 const SHARE_LINK_MAX_REDIRECTS = 5;
-const SHARE_LINK_USER_AGENT =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
+// instagram only hands out the /share/ redirect to recognized crawlers; a
+// desktop-browser ua gets a client-rendered shell page with no post data (no
+// redirect, no canonical, no og:url - confirmed against live instagram).
+// facebookexternalhit is the link-preview crawler ua instagram unfurls share
+// links for, so try it first; the browser ua stays as a fallback for networks
+// where the crawler ua is throttled.
+const SHARE_LINK_USER_AGENTS = [
+  "facebookexternalhit/1.1",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+];
 
 type CommandResult = {
   exitCode: number;
@@ -220,13 +228,32 @@ export async function resolveShareLink(
   url: string,
   signal?: AbortSignal,
 ): Promise<string> {
+  for (const userAgent of SHARE_LINK_USER_AGENTS) {
+    const shortcode = await resolveShareLinkWithUserAgent(
+      url,
+      userAgent,
+      signal,
+    );
+    if (shortcode) {
+      return shortcode;
+    }
+  }
+
+  throw new DownloadError("could not resolve instagram share link");
+}
+
+async function resolveShareLinkWithUserAgent(
+  url: string,
+  userAgent: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
   let current = url;
   for (let hop = 0; hop <= SHARE_LINK_MAX_REDIRECTS; hop++) {
     const response = await withTimeout(
       fetch(current, {
         redirect: "manual",
         signal,
-        headers: { "user-agent": SHARE_LINK_USER_AGENT },
+        headers: { "user-agent": userAgent },
       }),
       SHARE_LINK_TIMEOUT_MS,
       "instagram share link resolution",
@@ -249,16 +276,13 @@ export async function resolveShareLink(
     const shortcode = response.ok
       ? shortcodeFromHtml(await response.text())
       : null;
-    if (shortcode) {
-      return shortcode;
-    }
     try {
       await response.body?.cancel();
     } catch {}
-    break;
+    return shortcode;
   }
 
-  throw new DownloadError("could not resolve instagram share link");
+  return null;
 }
 
 function describeInstaloaderFailure(stderr: string): string {
