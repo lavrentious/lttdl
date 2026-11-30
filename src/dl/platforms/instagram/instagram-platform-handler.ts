@@ -5,7 +5,7 @@ import {
   DownloadError,
   OperationCancelledError,
 } from "src/errors/download-error";
-import { throwIfAborted } from "src/utils/async";
+import { throwIfAborted, withTimeout } from "src/utils/async";
 import { config } from "src/utils/env-validation";
 import { getImageResolution } from "src/utils/image";
 import { logger } from "src/utils/logger";
@@ -23,6 +23,19 @@ import type {
 const INSTALOADER_BINARY = "instaloader";
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm"]);
+const INSTAGRAM_HOSTNAMES = new Set([
+  "instagram.com",
+  "www.instagram.com",
+  "m.instagram.com",
+  "instagr.am",
+  "www.instagr.am",
+]);
+const POST_SECTIONS = new Set(["p", "reel", "reels", "tv"]);
+const SHORTCODE_PATTERN = /^[A-Za-z0-9_-]+$/;
+const SHARE_LINK_TIMEOUT_MS = 10_000;
+const SHARE_LINK_MAX_REDIRECTS = 5;
+const SHARE_LINK_USER_AGENT =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 
 type CommandResult = {
   exitCode: number;
@@ -32,6 +45,8 @@ type CommandResult = {
 
 type InstagramHandlerDeps = {
   which: (binary: string) => string | null;
+  /** resolves a share link to the post shortcode; defaults to an http lookup */
+  resolveShareLink?: (url: string, signal?: AbortSignal) => Promise<string>;
   runCommand: (
     cmd: string[],
     workdir: string,
@@ -99,37 +114,167 @@ async function runCommand(
   return { exitCode, stdout, stderr };
 }
 
-export function extractInstagramShortcode(url: string): string {
+function isInstagramHostname(hostname: string): boolean {
+  return INSTAGRAM_HOSTNAMES.has(hostname.toLowerCase());
+}
+
+function shortcodeFromPath(pathname: string): string | null {
+  const segments = pathname.split("/").filter(Boolean);
+  // /p/<code>, /reel/<code>, /reels/<code>, /tv/<code>
+  // and the profile-scoped variant /<username>/p/<code>, /<username>/reel/<code>
+  for (const offset of [0, 1]) {
+    const section = segments[offset]?.toLowerCase();
+    const shortcode = segments[offset + 1];
+    if (
+      section &&
+      POST_SECTIONS.has(section) &&
+      shortcode &&
+      SHORTCODE_PATTERN.test(shortcode)
+    ) {
+      return shortcode;
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns the post shortcode from a canonical instagram url, or null if the url
+ * is not an instagram post/reel link. Also understands login-wall redirects
+ * (`/accounts/login/?next=/reel/<code>/`).
+ */
+export function parseInstagramShortcode(url: string): string | null {
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(url);
   } catch {
+    return null;
+  }
+
+  if (!isInstagramHostname(parsedUrl.hostname)) {
+    return null;
+  }
+
+  const direct = shortcodeFromPath(parsedUrl.pathname);
+  if (direct) {
+    return direct;
+  }
+
+  const next = parsedUrl.searchParams.get("next");
+  if (next) {
+    try {
+      return shortcodeFromPath(new URL(next, parsedUrl).pathname);
+    } catch {}
+  }
+
+  return null;
+}
+
+export function extractInstagramShortcode(url: string): string {
+  try {
+    new URL(url);
+  } catch {
     throw new DownloadError("invalid instagram link");
   }
 
-  const hostname = parsedUrl.hostname.toLowerCase();
-  if (
-    hostname !== "instagram.com" &&
-    hostname !== "www.instagram.com" &&
-    hostname !== "instagr.am" &&
-    hostname !== "www.instagr.am"
-  ) {
+  const shortcode = parseInstagramShortcode(url);
+  if (!shortcode) {
     throw new DownloadError("unsupported instagram link");
   }
-
-  const segments = parsedUrl.pathname.split("/").filter(Boolean);
-  const section = segments[0]?.toLowerCase();
-  const shortcode = segments[1];
-
-  if (
-    (section !== "p" && section !== "reel" && section !== "reels") ||
-    !shortcode ||
-    !/^[A-Za-z0-9_-]+$/.test(shortcode)
-  ) {
-    throw new DownloadError("unsupported instagram link");
-  }
-
   return shortcode;
+}
+
+/**
+ * Share links (`/share/<id>`, `/share/reel/<id>`, `/share/p/<id>`) carry an
+ * opaque id rather than the post shortcode; instagram redirects them to the
+ * real post url.
+ */
+export function isInstagramShareLink(url: string): boolean {
+  try {
+    const parsedUrl = new URL(url);
+    return (
+      isInstagramHostname(parsedUrl.hostname) &&
+      parsedUrl.pathname.split("/").filter(Boolean)[0]?.toLowerCase() ===
+        "share"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function shortcodeFromHtml(html: string): string | null {
+  const candidates = [
+    /<link[^>]+rel=["']canonical["'][^>]*href=["']([^"']+)["']/i,
+    /<meta[^>]+property=["']og:url["'][^>]*content=["']([^"']+)["']/i,
+  ];
+  for (const pattern of candidates) {
+    const href = html.match(pattern)?.[1];
+    const shortcode = href ? parseInstagramShortcode(href) : null;
+    if (shortcode) {
+      return shortcode;
+    }
+  }
+  return null;
+}
+
+export async function resolveShareLink(
+  url: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  let current = url;
+  for (let hop = 0; hop <= SHARE_LINK_MAX_REDIRECTS; hop++) {
+    const response = await withTimeout(
+      fetch(current, {
+        redirect: "manual",
+        signal,
+        headers: { "user-agent": SHARE_LINK_USER_AGENT },
+      }),
+      SHARE_LINK_TIMEOUT_MS,
+      "instagram share link resolution",
+      signal,
+    );
+
+    const location = response.headers.get("location");
+    if (response.status >= 300 && response.status < 400 && location) {
+      try {
+        await response.body?.cancel();
+      } catch {}
+      current = new URL(location, current).toString();
+      const shortcode = parseInstagramShortcode(current);
+      if (shortcode) {
+        return shortcode;
+      }
+      continue;
+    }
+
+    const shortcode = response.ok
+      ? shortcodeFromHtml(await response.text())
+      : null;
+    if (shortcode) {
+      return shortcode;
+    }
+    try {
+      await response.body?.cancel();
+    } catch {}
+    break;
+  }
+
+  throw new DownloadError("could not resolve instagram share link");
+}
+
+function describeInstaloaderFailure(stderr: string): string {
+  const message = stderr.trim();
+  if (!message) {
+    return "instaloader failed";
+  }
+  if (
+    /fetching post metadata failed|please wait a few minutes|401 unauthorized|403 forbidden|login required/i.test(
+      message,
+    )
+  ) {
+    logger.warn(`instaloader failure: ${message}`);
+    return "instagram refused to return this post (rate limited or login required). try again later";
+  }
+  return message;
 }
 
 function classifyPath(filePath: string): "image" | "video" | null {
@@ -163,6 +308,7 @@ export class InstagramPlatformHandler implements PlatformHandler {
   constructor(
     private readonly deps: InstagramHandlerDeps = {
       which: (binary) => Bun.which(binary),
+      resolveShareLink,
       runCommand,
       getImageResolution,
       getVideoMetadata,
@@ -171,15 +317,42 @@ export class InstagramPlatformHandler implements PlatformHandler {
 
   canHandle(url: string): boolean {
     try {
-      const hostname = new URL(url).hostname.toLowerCase();
-      return (
-        hostname === "instagram.com" ||
-        hostname === "www.instagram.com" ||
-        hostname === "instagr.am" ||
-        hostname === "www.instagr.am"
-      );
+      return isInstagramHostname(new URL(url).hostname);
     } catch {
       return false;
+    }
+  }
+
+  private async resolveShortcode(
+    url: string,
+    options?: DownloadOptions,
+  ): Promise<string> {
+    if (!isInstagramShareLink(url)) {
+      return extractInstagramShortcode(url);
+    }
+
+    await options?.onProgress?.({
+      stage: "status",
+      message: "resolving instagram share link...",
+    });
+    try {
+      const shortcode = await (this.deps.resolveShareLink ?? resolveShareLink)(
+        url,
+        options?.signal,
+      );
+      logger.debug(`resolved instagram share link ${url} -> ${shortcode}`);
+      return shortcode;
+    } catch (error) {
+      throwIfAborted(options?.signal);
+      if (error instanceof DownloadError) {
+        throw error;
+      }
+      logger.warn(
+        `failed to resolve instagram share link ${url}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new DownloadError("could not resolve instagram share link");
     }
   }
 
@@ -192,7 +365,7 @@ export class InstagramPlatformHandler implements PlatformHandler {
       throw new DownloadError("instaloader is not installed");
     }
 
-    const shortcode = extractInstagramShortcode(url);
+    const shortcode = await this.resolveShortcode(url, options);
     const tempDir = options?.tempDir || config.get("TEMP_DIR");
     const workdir = path.join(
       tempDir,
@@ -229,7 +402,7 @@ export class InstagramPlatformHandler implements PlatformHandler {
       );
 
       if (exitCode !== 0) {
-        throw new DownloadError(stderr.trim() || "instaloader failed");
+        throw new DownloadError(describeInstaloaderFailure(stderr));
       }
 
       const files = listDownloadedMediaFiles(workdir);
