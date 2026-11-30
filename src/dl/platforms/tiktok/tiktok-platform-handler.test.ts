@@ -1,6 +1,40 @@
 import { describe, expect, test } from "bun:test";
-import { reconcileTiktokResults } from "./tiktok-platform-handler";
-import type { TiktokProviderResult } from "./types";
+import {
+  reconcileTiktokResults,
+  resolveTiktokWithFallback,
+} from "./tiktok-platform-handler";
+import type { TiktokProvider, TiktokProviderResult } from "./types";
+
+function audioResult(provider: TiktokProvider): TiktokProviderResult {
+  return {
+    provider,
+    kind: "audio",
+    title: null,
+    entries: [
+      {
+        entryId: "primary",
+        role: "primary",
+        variants: [{ url: `https://${provider}/audio.mp3`, provider }],
+      },
+    ],
+  };
+}
+
+function galleryResult(
+  provider: TiktokProvider,
+  count: number,
+): TiktokProviderResult {
+  return {
+    provider,
+    kind: "image",
+    title: null,
+    entries: Array.from({ length: count }, (_, index) => ({
+      entryId: `image:${index}`,
+      role: "gallery" as const,
+      variants: [{ url: `https://${provider}/${index}.jpg`, provider }],
+    })),
+  };
+}
 
 describe("reconcileTiktokResults", () => {
   test("keeps the dominant content kind and merges variants by entry id", () => {
@@ -94,5 +128,56 @@ describe("reconcileTiktokResults", () => {
     expect(resolved.kind).toBe("audio");
     expect(resolved.title).toBe("Track Title");
     expect(resolved.entries[0]?.variants).toHaveLength(2);
+  });
+
+  test("prefers found media over an audio-only fallback on a tie", () => {
+    // ssstik (v2) reports slideshows it can't parse as music
+    const resolved = reconcileTiktokResults([
+      audioResult("v2"),
+      galleryResult("v3", 3),
+    ]);
+
+    expect(resolved.kind).toBe("image");
+    expect(resolved.entries).toHaveLength(3);
+    expect(
+      resolved.entries.every((entry) => entry.variants[0]?.provider === "v3"),
+    ).toBe(true);
+  });
+});
+
+describe("resolveTiktokWithFallback", () => {
+  test("verifies an audio-only answer with the remaining providers", async () => {
+    const calls: TiktokProvider[][] = [];
+    const resolved = await resolveTiktokWithFallback(["v2"], async (ids) => {
+      calls.push(ids);
+      return ids.map((id) =>
+        id === "v2" ? audioResult(id) : galleryResult(id, 6),
+      );
+    });
+
+    expect(calls).toEqual([["v2"], ["v1", "v3"]]);
+    expect(resolved.kind).toBe("image");
+    expect(resolved.entries).toHaveLength(6);
+    expect(resolved.entries[0]?.variants).toHaveLength(2);
+  });
+
+  test("keeps the audio when the remaining providers agree or fail", async () => {
+    const resolved = await resolveTiktokWithFallback(["v2"], async (ids) =>
+      ids.includes("v2") ? [audioResult("v2")] : [audioResult("v1")],
+    );
+
+    expect(resolved.kind).toBe("audio");
+    expect(resolved.entries[0]?.variants).toHaveLength(2);
+  });
+
+  test("does not query other providers when media was found", async () => {
+    const calls: TiktokProvider[][] = [];
+    const resolved = await resolveTiktokWithFallback(["v2"], async (ids) => {
+      calls.push(ids);
+      return [galleryResult("v2", 2)];
+    });
+
+    expect(calls).toEqual([["v2"]]);
+    expect(resolved.kind).toBe("image");
   });
 });

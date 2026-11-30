@@ -2,6 +2,7 @@ import { isRetryableNetworkError } from "src/dl/asset-downloader";
 import { DownloadError } from "src/errors/download-error";
 import { retryAsync, throwIfAborted, withTimeout } from "src/utils/async";
 import { config } from "src/utils/env-validation";
+import { logger } from "src/utils/logger";
 import type { PlatformHandler, ResolveContext } from "../../platform-handler";
 import type {
   ContentKind,
@@ -34,16 +35,27 @@ function dedupeVariants(variants: ResolvedVariant[]): ResolvedVariant[] {
   return deduped;
 }
 
+function isAudioOnly(results: TiktokProviderResult[]): boolean {
+  return (
+    results.length > 0 && results.every((result) => result.kind === "audio")
+  );
+}
+
 function pickDominantKind(results: TiktokProviderResult[]): ContentKind {
+  // scrapers fall back to "audio" when they can't find any media on the page
+  // (e.g. ssstik on slideshows), so any provider that found actual media wins
+  const candidates = isAudioOnly(results)
+    ? results
+    : results.filter((result) => result.kind !== "audio");
   const counts = new Map<ContentKind, number>();
 
-  for (const result of results) {
+  for (const result of candidates) {
     counts.set(result.kind, (counts.get(result.kind) || 0) + 1);
   }
 
   let bestKind: ContentKind | null = null;
   let bestCount = -1;
-  for (const result of results) {
+  for (const result of candidates) {
     const count = counts.get(result.kind) || 0;
     if (count > bestCount) {
       bestKind = result.kind;
@@ -141,22 +153,42 @@ export class TiktokPlatformHandler implements PlatformHandler {
     const providerIds = requestedProviders?.length
       ? Array.from(new Set(requestedProviders))
       : ALL_TIKTOK_PROVIDERS;
-    const adapters = providerIds.map((providerId) => {
-      const Provider = TIKTOK_PROVIDER_REGISTRY[providerId];
-      return new Provider();
-    });
-    const settled = await Promise.allSettled(
-      adapters.map(
-        async (adapter) =>
-          await resolveWithRetry(adapter, url, options?.signal),
-      ),
-    );
-    const results = settled.flatMap((result) =>
-      result.status === "fulfilled" ? [result.value] : [],
-    );
 
-    return reconcileTiktokResults(results);
+    return await resolveTiktokWithFallback(providerIds, async (ids) => {
+      const settled = await Promise.allSettled(
+        ids.map(async (providerId) => {
+          const Provider = TIKTOK_PROVIDER_REGISTRY[providerId];
+          return await resolveWithRetry(new Provider(), url, options?.signal);
+        }),
+      );
+      return settled.flatMap((result) =>
+        result.status === "fulfilled" ? [result.value] : [],
+      );
+    });
   }
+}
+
+export async function resolveTiktokWithFallback(
+  providerIds: TiktokProvider[],
+  resolveProviders: (
+    providerIds: TiktokProvider[],
+  ) => Promise<TiktokProviderResult[]>,
+): Promise<TiktokResolvedContent> {
+  const results = await resolveProviders(providerIds);
+
+  // an audio-only answer is what a broken scraper returns for a slideshow
+  // it couldn't parse, so double-check it with the providers not picked
+  const fallbackIds = ALL_TIKTOK_PROVIDERS.filter(
+    (providerId) => !providerIds.includes(providerId),
+  );
+  if (isAudioOnly(results) && fallbackIds.length) {
+    logger.info(
+      `tiktok providers [${providerIds.join(", ")}] returned audio only, verifying with [${fallbackIds.join(", ")}]`,
+    );
+    results.push(...(await resolveProviders(fallbackIds)));
+  }
+
+  return reconcileTiktokResults(results);
 }
 
 async function resolveWithRetry(

@@ -1,10 +1,5 @@
 export type Platform =
-  | "tiktok"
-  | "youtube"
-  | "pinterest"
-  | "instagram"
-  | "x"
-  | "e621";
+  "tiktok" | "youtube" | "pinterest" | "instagram" | "x" | "e621";
 export type YoutubePreset =
   | "auto-video-audio"
   | "auto-audio-only"

@@ -102,7 +102,7 @@ type UserSettingsRow = {
   spoiler_mode: string;
 };
 
-const DEFAULT_TIKTOK_PROVIDERS: TiktokProvider[] = ["v2"];
+const DEFAULT_TIKTOK_PROVIDERS: TiktokProvider[] = ["v1"];
 const DEFAULT_USER_SETTINGS: UserSettings = {
   verboseOutput: false,
   fileShareMode: DEFAULT_FILE_SHARE_MODE,
@@ -313,7 +313,7 @@ export function initUserSettingsDb() {
     CREATE TABLE IF NOT EXISTS user_settings (
       user_id INTEGER PRIMARY KEY,
       verbose_output INTEGER NOT NULL DEFAULT 0,
-      tiktok_providers TEXT NOT NULL DEFAULT '["v2"]',
+      tiktok_providers TEXT NOT NULL DEFAULT '["v1"]',
       youtube_preset TEXT NOT NULL DEFAULT 'auto-video-audio',
       music_search_provider TEXT NOT NULL DEFAULT 'youtube-music',
       music_search_with_cookies INTEGER NOT NULL DEFAULT 0,

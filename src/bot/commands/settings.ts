@@ -42,8 +42,8 @@ import { config } from "src/utils/env-validation";
 const SETTINGS_CALLBACK_PREFIX = "settings";
 
 const TIKTOK_PROVIDER_DESCRIPTIONS: Record<TiktokProvider, string> = {
-  v1: "`v1` - TikTok API scraper path from `@tobyg74/tiktok-api-dl`; alternate source.",
-  v2: "`v2` - `ssstik.io`; current default in this bot, generally the primary/stablest choice here.",
+  v1: "`v1` - TikTok's own API via `@tobyg74/tiktok-api-dl`; current default in this bot.",
+  v2: "`v2` - `ssstik.io`; alternate source, misreads photo slideshows as audio on its own.",
   v3: "`v3` - `musicaldown.com`; alternate source, not recommended - very laggy",
 };
 

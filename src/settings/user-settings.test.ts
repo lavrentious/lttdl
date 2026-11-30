@@ -63,6 +63,12 @@ config.init({
 initUserSettingsDb();
 
 describe("user settings", () => {
+  test("returns tiktok providers default", () => {
+    const settings = getDefaultUserSettings();
+
+    expect(settings.platformPreferences.tiktok.providers).toEqual(["v1"]);
+  });
+
   test("returns youtube preset default", () => {
     const settings = getDefaultUserSettings();
 
