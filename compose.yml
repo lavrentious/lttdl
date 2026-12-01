@@ -1,0 +1,21 @@
+# lttdl in docker.
+#
+# requires production.env next to this file (copy from example.env and fill in
+# BOT_TOKEN). optional: cookies.txt for age/geo-restricted youtube content —
+# set YT_DLP_COOKIES_PATH=./cookies.txt in production.env and uncomment the
+# mount below.
+#
+# update flow: merge a chore/bump-downloaders PR, then
+#   docker compose pull && docker compose up -d
+
+services:
+  lttdl:
+    image: ghcr.io/lavrentious/lttdl:latest
+    container_name: lttdl
+    restart: unless-stopped
+    env_file: production.env
+    volumes:
+      - ./data:/app/data
+      - ./tmp:/app/tmp
+      - ./shared:/app/shared
+      # - ./cookies.txt:/app/cookies.txt:ro

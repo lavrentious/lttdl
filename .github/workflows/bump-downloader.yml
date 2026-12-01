@@ -1,0 +1,62 @@
+# daily check: pin newer yt-dlp / instaloader / pinterest-dl releases in
+# docker/versions.env via a PR. yt-dlp needs frequent updates to keep up with
+# youtube; merging the PR builds and publishes an updated image.
+name: bump-downloader
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: bump-downloader
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare pinned versions against PyPI
+        id: check
+        run: |
+          set -euo pipefail
+          . docker/versions.env
+          latest() { curl -sf "https://pypi.org/pypi/$1/json" | jq -r .info.version; }
+          yt=$(latest yt-dlp)
+          in=$(latest instaloader)
+          pin=$(latest pinterest-dl)
+          if [ "$yt" = "$YT_DLP_VERSION" ] \
+             && [ "$in" = "$INSTALOADER_VERSION" ] \
+             && [ "$pin" = "$PINTEREST_DL_VERSION" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sed -i "s/^YT_DLP_VERSION=.*/YT_DLP_VERSION=$yt/" docker/versions.env
+          sed -i "s/^INSTALOADER_VERSION=.*/INSTALOADER_VERSION=$in/" docker/versions.env
+          sed -i "s/^PINTEREST_DL_VERSION=.*/PINTEREST_DL_VERSION=$pin/" docker/versions.env
+          {
+            echo "changed=true"
+            echo "summary=yt-dlp: $YT_DLP_VERSION -> $yt, instaloader: $INSTALOADER_VERSION -> $in, pinterest-dl: $PINTEREST_DL_VERSION -> $pin"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open bump PR
+        if: steps.check.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: "chore: bump downloaders (${{ steps.check.outputs.summary }})"
+          title: "chore: bump downloader versions"
+          body: |
+            New yt-dlp / instaloader / pinterest-dl releases detected on PyPI.
+
+            ${{ steps.check.outputs.summary }}
+
+            Merging this PR builds and publishes an updated image
+            (ghcr.io/lavrentious/lttdl). Deploy with
+            `docker compose pull && docker compose up -d`.
+          branch: chore/bump-downloaders
+          delete-branch: true

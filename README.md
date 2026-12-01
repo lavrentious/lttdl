@@ -58,6 +58,22 @@ bun run start
 
 ## deployment
 
+### docker
+
+the docker image bundles bun, ffmpeg and the python downloaders (pinned versions
+in `docker/versions.env`, refreshed automatically by a scheduled github actions
+workflow that opens a bump PR when pypi has newer releases).
+
+```sh
+cp example.env production.env
+# edit production.env — at minimum set BOT_TOKEN
+docker compose pull && docker compose up -d
+```
+
+state lives in `./data`, `./tmp` and `./shared` next to `compose.yml`. image
+tags: `latest` plus one per downloader version (e.g. `yt-dlp-2026.11.23`) for
+instant rollbacks.
+
 ### systemd
 
 create `/etc/systemd/system/lttdl.service`:
