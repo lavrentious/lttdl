@@ -10,7 +10,7 @@ a telegram bot for downloading media without watermarks. supports tiktok, youtub
 | youtube      | [yt-dlp](https://github.com/yt-dlp/yt-dlp)                                                                            | video, audio-only, quality presets                                                              |
 | instagram    | [instaloader](https://github.com/instaloader/instaloader)                                                             | posts, reels                                                                                    |
 | x / twitter  | [yt-dlp](https://github.com/yt-dlp/yt-dlp)                                                                            | videos/gifs only (no photos); `/video/N` links get that video, plain post links get all of them |
-| pinterest    | [pinterest-dl](https://github.com/sean1832/pinterest-dl) (custom [fork](https://github.com/lavrentious/pinterest-dl)) | pins, boards                                                                                    |
+| pinterest    | [pinterest-dl](https://github.com/sean1832/pinterest-dl)                                                              | pins, boards                                                                                    |
 | music search | [yt-dlp](https://github.com/yt-dlp/yt-dlp)                                                                            | search youtube / youtube music, download as mp3                                                 |
 
 ## tech
