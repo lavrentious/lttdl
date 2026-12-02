@@ -46,6 +46,7 @@ import {
   buildSingleMediaLinksMessage,
   generateMusicLinksEntry,
   generateVideoLinksEntry,
+  getSingleMediaFallbackText,
   sendChunkedLinks,
 } from "./download-presentation";
 import { musicSearchFromMessage, shouldFallbackToMusicSearch } from "./music";
@@ -290,7 +291,7 @@ async function sendSingleMediaResult<T extends VideoVariant | MusicVariant>({
   ctx,
   loadingMessage,
   progressText,
-  fallbackText,
+  mediaKind,
   uploadFailureText,
   uploadAction,
   variants,
@@ -303,7 +304,7 @@ async function sendSingleMediaResult<T extends VideoVariant | MusicVariant>({
   ctx: Filter<Context, "message">;
   loadingMessage: { chat: { id: number }; message_id: number };
   progressText: string;
-  fallbackText: string;
+  mediaKind: "video" | "music";
   uploadFailureText: string;
   uploadAction: "upload_video" | "upload_voice";
   variants: T[];
@@ -323,9 +324,10 @@ async function sendSingleMediaResult<T extends VideoVariant | MusicVariant>({
     .filter((file) => file.size <= maxFileSize);
 
   if (!validFiles.length) {
-    logger.warn(`no valid files found (max size exceeded or download failed)`);
     deleteMessageSafe(ctx, loadingMessage);
-    await ctx.reply(fallbackText);
+    await ctx.reply(
+      getSingleMediaFallbackText(mediaKind, variants, maxFileSizeMb),
+    );
     await sendChunkedLinks(ctx, links);
     await onBeforeCleanup?.(allDownloadedPaths, true).catch(() => {});
     cleanup();
@@ -471,7 +473,7 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
         ctx,
         loadingMessage: msg1,
         progressText: `video downloaded, sending...`,
-        fallbackText: `video was downloaded, but it exceeds ${maxFileSizeMb}mb and Telegram doesn't allow sending such big files.`,
+        mediaKind: "video",
         uploadFailureText: `video was downloaded, but Telegram rejected the upload. sending links instead.`,
         uploadAction: "upload_video",
         variants: res.variants,
@@ -599,7 +601,7 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
         ctx,
         loadingMessage: msg1,
         progressText: `music downloaded, sending...`,
-        fallbackText: `music was downloaded, but it exceeds ${maxFileSizeMb}mb and Telegram doesn't allow sending such big files.`,
+        mediaKind: "music",
         uploadFailureText: `music was downloaded, but Telegram rejected the upload. sending links instead.`,
         uploadAction: "upload_voice",
         variants: res.variants,

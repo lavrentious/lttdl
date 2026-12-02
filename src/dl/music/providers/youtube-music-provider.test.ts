@@ -338,7 +338,7 @@ describe("YoutubeMusicProvider", () => {
     );
     expect(executedCommand).toContain("--extract-audio");
     expect(executedCommand).toContain("-f");
-    expect(executedCommand).toContain("ba");
+    expect(executedCommand).toContain("ba/b");
     expect(executedCommand).toContain("--audio-format");
     expect(executedCommand).toContain("mp3");
     expect(executedCommand).toContain("--audio-quality");
@@ -818,7 +818,7 @@ describe("YoutubeMusicProvider", () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  test("fails early when no audio format can fit under max file size", async () => {
+  test("fails early when even the lowest MP3 bitrate cannot fit", async () => {
     const tempDir = createTempDir();
     const provider = new YoutubeMusicProvider(
       {
@@ -870,12 +870,12 @@ describe("YoutubeMusicProvider", () => {
           maxFileSize: 1024 * 1024,
         },
       ),
-    ).rejects.toThrow(new DownloadError("audio is likely too large to upload"));
+    ).rejects.toThrow("at the lowest MP3 bitrate");
 
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  test("reduces mp3 bitrate for long tracks to stay within max file size", async () => {
+  test("reduces the MP3 bitrate when the source stream exceeds the upload limit", async () => {
     const tempDir = createTempDir();
     let downloadCommand: string[] = [];
     const provider = new YoutubeMusicProvider(
@@ -900,10 +900,10 @@ describe("YoutubeMusicProvider", () => {
                     format_id: "249",
                     acodec: "opus",
                     vcodec: "none",
-                    abr: 51,
-                    tbr: 51,
+                    abr: 112,
+                    tbr: 112,
                     ext: "webm",
-                    filesize: 24 * 1024 * 1024,
+                    filesize: 55 * 1024 * 1024,
                   },
                 ],
               }),
@@ -942,6 +942,37 @@ describe("YoutubeMusicProvider", () => {
     expect(downloadCommand).toContain("--audio-quality");
     expect(downloadCommand).toContain("96K");
     rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  test("reports the metadata fetch failure with an upload limit configured", async () => {
+    let commandCount = 0;
+    const provider = new YoutubeMusicProvider(
+      { id: "youtube-music", searchMode: "music" },
+      {
+        which: () => "/usr/bin/yt-dlp",
+        finalizeAudioFile: async () => {},
+        runCommand: async () => {
+          ++commandCount;
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: "ERROR: video unavailable",
+          };
+        },
+      },
+    );
+
+    await expect(
+      provider.download(
+        {
+          id: "song",
+          url: "https://www.youtube.com/watch?v=song",
+          title: "Song title",
+        },
+        { maxFileSize: 50 * 1024 * 1024 },
+      ),
+    ).rejects.toThrow("video unavailable");
+    expect(commandCount).toBe(1);
   });
 
   test("fails clearly when yt-dlp is missing", async () => {

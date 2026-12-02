@@ -46,6 +46,7 @@ export type ContentVariant<T> = {
 } & (
   | {
       downloaded: false;
+      skippedForSize?: true;
     }
   | {
       downloaded: true;

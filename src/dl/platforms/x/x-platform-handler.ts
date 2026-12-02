@@ -64,7 +64,7 @@ export class XPlatformHandler implements PlatformHandler {
 
     try {
       // .../video/N -> that video only (--no-playlist); bare status url -> every video in the post
-      const { exitCode, stderr } = await this.deps.runCommand(
+      const { exitCode, stdout, stderr } = await this.deps.runCommand(
         buildYtDlpArgs([
           "--no-playlist",
           "--progress",
@@ -103,9 +103,14 @@ export class XPlatformHandler implements PlatformHandler {
         .map((entry) => path.join(tempDir, entry));
       if (!files.length) {
         // yt-dlp exits 0 without a file when --max-filesize aborts
+        const sizeLimitHit =
+          maxFileSize !== undefined &&
+          /\[download\] File is larger than max-filesize\b/.test(
+            `${stdout}\n${stderr}`,
+          );
         throw new DownloadError(
-          maxFileSize
-            ? buildOversizeMessage()
+          sizeLimitHit
+            ? buildOversizeMessage({ exact: true })
             : "yt-dlp completed but produced no output file",
         );
       }

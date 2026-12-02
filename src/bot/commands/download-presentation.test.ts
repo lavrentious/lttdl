@@ -3,8 +3,26 @@ import type { PhotoVariant } from "src/dl/downloader";
 import {
   buildImageLinksMessages,
   buildSingleMediaLinksMessage,
+  getSingleMediaFallbackText,
   splitLinkBlock,
 } from "./download-presentation";
+
+describe("getSingleMediaFallbackText", () => {
+  test("reports a size limit only when every variant is known to exceed it", () => {
+    const failed = {
+      downloaded: false,
+      downloadUrl: "https://example.com/v",
+    } as const;
+    const oversized = { ...failed, skippedForSize: true } as const;
+
+    expect(getSingleMediaFallbackText("video", [oversized], 50)).toContain(
+      "50 MB upload limit",
+    );
+    expect(getSingleMediaFallbackText("video", [oversized, failed], 50)).toBe(
+      "could not download video. sending links instead.",
+    );
+  });
+});
 
 describe("splitLinkBlock", () => {
   test("splits oversized lines safely", () => {

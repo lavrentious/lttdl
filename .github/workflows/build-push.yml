@@ -7,10 +7,12 @@ on:
   push:
     branches: [master]
     paths:
+      - ".dockerignore"
       - "docker/**"
       - "src/**"
       - "package.json"
       - "bun.lock"
+      - "tsconfig.json"
   workflow_dispatch:
 
 permissions:

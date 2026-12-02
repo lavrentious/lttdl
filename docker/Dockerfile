@@ -1,8 +1,10 @@
-# lttdl container: bun runtime + python downloaders (yt-dlp, instaloader,
-# pinterest-dl) + ffmpeg. downloader versions are pinned in docker/versions.env
-# and bumped automatically by the bump-downloader workflow.
+# lttdl container: bun, deno for YouTube JS challenges, ffmpeg and the python
+# downloaders. downloader versions are pinned in docker/versions.env and bumped
+# automatically by the bump-downloader workflow.
 
 FROM oven/bun:1
+
+COPY --from=denoland/deno:bin-2.9.8 /deno /usr/local/bin/deno
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -19,7 +21,7 @@ RUN apt-get update \
 COPY docker/versions.env /tmp/versions.env
 RUN . /tmp/versions.env \
     && /opt/dl-venv/bin/pip install --no-cache-dir \
-        "yt-dlp==${YT_DLP_VERSION}" \
+        "yt-dlp[default]==${YT_DLP_VERSION}" \
         "instaloader==${INSTALOADER_VERSION}" \
         "pinterest-dl==${PINTEREST_DL_VERSION}" \
     && rm /tmp/versions.env

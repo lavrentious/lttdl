@@ -1,0 +1,9 @@
+**
+!package.json
+!bun.lock
+!tsconfig.json
+!docker/
+!docker/Dockerfile
+!docker/versions.env
+!src/
+!src/**

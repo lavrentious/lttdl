@@ -14,7 +14,6 @@ import {
   moveFile,
 } from "src/utils/video";
 import { AssetDownloader } from "./asset-downloader";
-import { isLikelyOversizeVideo } from "./size-guard";
 import type {
   DownloadProgress,
   MusicVariant,
@@ -48,19 +47,7 @@ export class AssetProcessor {
           return {
             downloadUrl: variant.url,
             downloaded: false,
-          } satisfies VideoVariant;
-        }
-
-        if (
-          remoteSize === 0 &&
-          isLikelyOversizeVideo(variant.durationSeconds, maxFileSize)
-        ) {
-          logger.debug(
-            `skipping video download from ${variant.url} due to duration heuristic (${variant.durationSeconds}s likely exceeds limit ${maxFileSize})`,
-          );
-          return {
-            downloadUrl: variant.url,
-            downloaded: false,
+            skippedForSize: true,
           } satisfies VideoVariant;
         }
       }
@@ -228,6 +215,7 @@ export class AssetProcessor {
           return {
             downloaded: false,
             downloadUrl: variant.url,
+            skippedForSize: true,
           } satisfies MusicVariant;
         }
       }

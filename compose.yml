@@ -2,7 +2,7 @@
 #
 # requires production.env next to this file (copy from example.env and fill in
 # BOT_TOKEN). optional: cookies.txt for age/geo-restricted youtube content —
-# set YT_DLP_COOKIES_PATH=./cookies.txt in production.env and uncomment the
+# set YT_DLP_COOKIES_PATH=/app/cookies.txt in production.env and uncomment the
 # mount below.
 #
 # update flow: merge a chore/bump-downloaders PR, then

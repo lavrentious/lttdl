@@ -60,19 +60,44 @@ bun run start
 
 ### docker
 
-the docker image bundles bun, ffmpeg and the python downloaders (pinned versions
-in `docker/versions.env`, refreshed automatically by a scheduled github actions
-workflow that opens a bump PR when pypi has newer releases).
+on a host with docker and the compose plugin, run these commands from the
+repository checkout. the published image bundles bun, ffmpeg and the python
+downloaders, plus Deno and yt-dlp's matching JavaScript challenge solver for
+YouTube.
 
 ```sh
+# first deployment only; keep production.env if it already exists
 cp example.env production.env
 # edit production.env — at minimum set BOT_TOKEN
-docker compose pull && docker compose up -d
+mkdir -p data tmp shared
+docker compose pull
+docker compose up -d
+docker compose logs -f lttdl
 ```
 
-state lives in `./data`, `./tmp` and `./shared` next to `compose.yml`. image
-tags: `latest` plus one per downloader version (e.g. `yt-dlp-2026.11.23`) for
-instant rollbacks.
+`./data`, `./tmp` and `./shared` next to `compose.yml` are mounted at
+`/app/data`, `/app/tmp` and `/app/shared`. the container runs as UID/GID
+`1000:1000`, which needs write access to those directories and any existing
+database files. when migrating from a regular install, stop the old bot before
+reusing its database and check that `DB_PATH`, `TEMP_DIR` and `FILE_SHARE_DIR`
+point to the mounted directories inside the container.
+
+**optional youtube cookies:** put the Netscape-format `cookies.txt` next to
+`compose.yml` and make it readable by the container user (on Linux, owner UID
+`1000` and mode `0600` are sufficient). Uncomment
+`./cookies.txt:/app/cookies.txt:ro` under `volumes` and set
+`YT_DLP_COOKIES_PATH=/app/cookies.txt` in `production.env`. Run
+`docker compose up -d --force-recreate lttdl` after adding or replacing the
+file so Docker mounts the current copy. Leave the variable unset if you don't
+mount the file. The per-user music search setting controls cookies for search;
+downloads use the configured file whenever it is set.
+
+**updates:** `bump-downloader` is scheduled for 05:23 UTC daily and can also be
+started manually from the Actions tab. It compares PyPI releases with
+`docker/versions.env` and opens a PR only when a pin changes. Merging the PR
+publishes a new image; run `docker compose pull && docker compose up -d` to
+deploy it. GHCR publishes `latest` and downloader-version tags. Use an image
+digest if you need to pin an exact build.
 
 ### systemd
 

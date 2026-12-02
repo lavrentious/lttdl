@@ -1,10 +1,6 @@
 import { randomUUIDv7 } from "bun";
 import path from "path";
-import {
-  buildOversizeMessage,
-  estimateVideoSizeFromDuration,
-  isLikelyOversizeVideo,
-} from "src/dl/size-guard";
+import { buildOversizeMessage } from "src/dl/size-guard";
 import { DownloadError } from "src/errors/download-error";
 import { config } from "src/utils/env-validation";
 import { logger } from "src/utils/logger";
@@ -38,8 +34,6 @@ type YoutubeMetadata = {
   height?: number;
   webpage_url?: string;
   duration?: number;
-  filesize?: number;
-  filesize_approx?: number;
   formats?: YoutubeFormat[];
 };
 
@@ -64,7 +58,6 @@ type DownloadPlan = {
   kind: "video" | "audio";
   formatArgs: string[];
   postprocessArgs: string[];
-  estimatedSizeBytes?: number;
   description: string;
   verboseDetails?: string;
 };
@@ -208,7 +201,7 @@ function formatCompatibilityScore(format: YoutubeFormat): number {
 function buildAutomaticVideoCandidates(
   metadata: YoutubeMetadata,
   maxFileSize?: number,
-): Array<DownloadPlan & { score: number }> {
+): Array<DownloadPlan & { estimatedSizeBytes?: number; score: number }> {
   const formats = metadata.formats || [];
   const duration = metadata.duration;
 
@@ -298,7 +291,7 @@ function buildAutomaticVideoCandidates(
     ];
   });
 
-  const videoCandidates = [...progressiveCandidates, ...mergedCandidates]
+  return [...progressiveCandidates, ...mergedCandidates]
     .filter(
       (candidate) =>
         maxFileSize === undefined ||
@@ -306,9 +299,6 @@ function buildAutomaticVideoCandidates(
         candidate.estimatedSizeBytes <= maxFileSize,
     )
     .sort((a, b) => b.score - a.score);
-
-  const bestVideo = videoCandidates[0];
-  return bestVideo ? [bestVideo] : [];
 }
 
 function chooseAutoVideoAudioPlan(
@@ -317,25 +307,17 @@ function chooseAutoVideoAudioPlan(
 ): DownloadPlan {
   const [bestVideo] = buildAutomaticVideoCandidates(metadata, maxFileSize);
   if (bestVideo) {
-    return {
-      kind: "video",
-      formatArgs: bestVideo.formatArgs,
-      postprocessArgs: bestVideo.postprocessArgs,
-      estimatedSizeBytes: bestVideo.estimatedSizeBytes,
-      description: bestVideo.description,
-      verboseDetails: bestVideo.verboseDetails,
-    };
+    return bestVideo;
   }
 
-  throw new DownloadError(
-    buildOversizeMessage({
-      estimatedSizeBytes:
-        typeof metadata.duration === "number"
-          ? estimateVideoSizeFromDuration(metadata.duration)
-          : undefined,
-      exact: false,
-    }),
-  );
+  if (
+    maxFileSize !== undefined &&
+    buildAutomaticVideoCandidates(metadata).length > 0
+  ) {
+    throw new DownloadError(buildOversizeMessage());
+  }
+
+  throw new DownloadError("yt-dlp found no playable video with audio");
 }
 
 function chooseAutoAudioOnlyPlan(
@@ -373,25 +355,14 @@ function chooseAutoAudioOnlyPlan(
 
   const bestAudio = audioCandidates[0];
   if (bestAudio) {
-    return {
-      kind: "audio",
-      formatArgs: bestAudio.formatArgs,
-      postprocessArgs: bestAudio.postprocessArgs,
-      estimatedSizeBytes: bestAudio.estimatedSizeBytes,
-      description: bestAudio.description,
-      verboseDetails: bestAudio.verboseDetails,
-    };
+    return bestAudio;
   }
 
-  throw new DownloadError(
-    buildOversizeMessage({
-      estimatedSizeBytes:
-        typeof duration === "number"
-          ? estimateVideoSizeFromDuration(duration)
-          : undefined,
-      exact: false,
-    }),
-  );
+  if (audioFormats.length > 0) {
+    throw new DownloadError("audio is likely too large to upload");
+  }
+
+  throw new DownloadError("yt-dlp found no playable audio-only formats");
 }
 
 function buildDownloadPlan(
@@ -411,12 +382,6 @@ function buildDownloadPlan(
     kind: preset === "best-audio" || preset === "mid-audio" ? "audio" : "video",
     formatArgs: getPresetArgs(preset),
     postprocessArgs: getPresetPostprocessArgs(preset),
-    estimatedSizeBytes:
-      typeof metadata.filesize === "number"
-        ? metadata.filesize
-        : typeof metadata.filesize_approx === "number"
-          ? metadata.filesize_approx
-          : undefined,
     description: `preset ${preset}`,
   };
 }
@@ -466,26 +431,6 @@ export class YoutubePlatformHandler implements PlatformHandler {
         metadata || {},
         options?.maxFileSize,
       );
-      const estimatedSize = plan.estimatedSizeBytes;
-      if (
-        options?.maxFileSize !== undefined &&
-        ((estimatedSize !== undefined && estimatedSize > options.maxFileSize) ||
-          (estimatedSize === undefined &&
-            plan.kind === "video" &&
-            isLikelyOversizeVideo(metadata?.duration, options.maxFileSize)))
-      ) {
-        throw new DownloadError(
-          buildOversizeMessage({
-            estimatedSizeBytes:
-              estimatedSize !== undefined
-                ? estimatedSize
-                : metadata?.duration !== undefined
-                  ? estimateVideoSizeFromDuration(metadata.duration)
-                  : undefined,
-            exact: estimatedSize !== undefined,
-          }),
-        );
-      }
       logger.debug(
         preset === "best"
           ? "youtube best preset using mp4-first fast path with merge/remux only"

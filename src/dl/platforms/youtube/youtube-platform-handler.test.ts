@@ -8,6 +8,7 @@ import {
 } from "src/errors/download-error";
 import { config } from "src/utils/env-validation";
 import { YoutubePlatformHandler } from "./youtube-platform-handler";
+import { runYtDlpCommand } from "./yt-dlp";
 
 function createTempDir(): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), "lttdl-youtube-"));
@@ -57,6 +58,55 @@ config.init({
 });
 
 describe("YoutubePlatformHandler", () => {
+  test("reports a missing cookies file before starting yt-dlp", async () => {
+    const tempDir = createTempDir();
+    try {
+      await expect(
+        runYtDlpCommand([
+          "yt-dlp",
+          "--cookies",
+          path.join(tempDir, "missing.txt"),
+        ]),
+      ).rejects.toThrow("yt-dlp cookies file was not found");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    [
+      "ERROR: Cookies file must be Netscape formatted, not JSON.",
+      "Netscape-format cookies file",
+    ],
+    [
+      "WARNING: [youtube] The provided YouTube account cookies are no longer valid.\nERROR: Requested format is not available.",
+      "YouTube no longer accepts the configured cookies",
+    ],
+    [
+      "ERROR: [youtube] Sign in to confirm your age.",
+      "YouTube still requires sign-in with the configured cookies",
+    ],
+  ])("reports cookie failures: %j", async (stderr, message) => {
+    const tempDir = createTempDir();
+    const cookieFile = path.join(tempDir, "test-cookies.txt");
+    try {
+      await Bun.write(cookieFile, "# Netscape HTTP Cookie File\n");
+      await expect(
+        runYtDlpCommand([
+          "sh",
+          "-c",
+          'printf "%s\\n" "$1" >&2; exit 1',
+          "yt-dlp-test",
+          stderr,
+          "--cookies",
+          cookieFile,
+        ]),
+      ).rejects.toThrow(message);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("downloads auto video+audio preset as the best fitting video", async () => {
     const tempDir = createTempDir();
     let selectedFormatArg = "";
@@ -361,9 +411,29 @@ describe("YoutubePlatformHandler", () => {
         { youtubePreset: "auto-video-audio" },
         { tempDir, maxFileSize: 5 * 1024 * 1024 },
       ),
-    ).rejects.toThrow(DownloadError);
+    ).rejects.toThrow("video is likely too large to upload");
 
     rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  test("reports missing auto formats without blaming file size", async () => {
+    const handler = new YoutubePlatformHandler({
+      which: () => "/usr/bin/yt-dlp",
+      runCommand: async () => ({
+        exitCode: 0,
+        stdout: JSON.stringify({ duration: 1000, formats: [] }),
+        stderr: "",
+      }),
+      getVideoResolution: async () => ({ width: 1, height: 1 }),
+    });
+
+    await expect(
+      handler.download(
+        "https://youtu.be/no-playable-formats",
+        { youtubePreset: "auto-video-audio" },
+        { maxFileSize: 50 * 1024 * 1024 },
+      ),
+    ).rejects.toThrow("yt-dlp found no playable video with audio");
   });
 
   test("downloads fast-1080 preset as video", async () => {

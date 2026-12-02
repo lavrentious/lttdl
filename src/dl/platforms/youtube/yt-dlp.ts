@@ -17,6 +17,12 @@ export function buildYtDlpArgs(
   const includeCookies = options.includeCookies ?? true;
   const remoteComponents = options.remoteComponents || [];
 
+  if (options.includeCookies === true && !cookiesPath) {
+    throw new DownloadError(
+      "no yt-dlp cookies file is configured. turn off music search cookies in /settings or ask the bot admin to set YT_DLP_COOKIES_PATH.",
+    );
+  }
+
   return [
     YT_DLP_BINARY,
     ...YT_DLP_COMMON_ARGS,
@@ -54,7 +60,21 @@ function prepareYtDlpCommand(cmd: string[]): {
     tempDir,
     path.basename(cookiesPath) || "cookies.txt",
   );
-  copyFileSync(cookiesPath, tempCookiesPath);
+  try {
+    copyFileSync(cookiesPath, tempCookiesPath);
+  } catch (error) {
+    rmSync(tempDir, { recursive: true, force: true });
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      throw new DownloadError(
+        "yt-dlp cookies file was not found. ask the bot admin to check YT_DLP_COOKIES_PATH and the Docker mount, if used.",
+      );
+    }
+
+    throw new DownloadError(
+      "yt-dlp could not read the cookies file. ask the bot admin to check that YT_DLP_COOKIES_PATH points to a readable file.",
+    );
+  }
 
   const preparedCmd = [...cmd];
   preparedCmd[cookiesArgIndex + 1] = tempCookiesPath;
@@ -85,6 +105,24 @@ export type YtDlpRunCommand = (
   cmd: string[],
   hooks?: YtDlpCommandHooks,
 ) => Promise<YtDlpCommandResult>;
+
+function getYtDlpCookieFailure(stderr: string): string | undefined {
+  if (/cookies file must be netscape formatted/i.test(stderr)) {
+    return "yt-dlp requires a Netscape-format cookies file. ask the bot admin to export the cookies again.";
+  }
+
+  if (/provided YouTube account cookies are no longer valid/i.test(stderr)) {
+    return "YouTube no longer accepts the configured cookies. ask the bot admin to refresh them.";
+  }
+
+  if (
+    /ERROR: \[youtube[^\]]*\].*(?:sign in to confirm|for the authentication)/i.test(
+      stderr,
+    )
+  ) {
+    return "YouTube still requires sign-in with the configured cookies. ask the bot admin to refresh them and check the account can access the media.";
+  }
+}
 
 function normalizePostprocessMessage(line: string): string | null {
   const message = line.replace(/^\[[^\]]+\]\s*/, "").trim();
@@ -257,11 +295,22 @@ export async function runYtDlpCommand(
 
   try {
     const [exitCode, stdout, stderr] = await timedExecution;
+    // yt-dlp can include the full value of a malformed cookie in a warning.
+    const safeStderr = stderr.replace(
+      /^WARNING: skipping cookie file entry due to [^\r\n]*/gm,
+      "WARNING: yt-dlp skipped a malformed cookies file entry",
+    );
+    if (exitCode !== 0 && cmd.includes("--cookies")) {
+      const cookieFailure = getYtDlpCookieFailure(safeStderr);
+      if (cookieFailure) {
+        throw new DownloadError(cookieFailure);
+      }
+    }
 
     return {
       exitCode,
       stdout,
-      stderr,
+      stderr: safeStderr,
     };
   } finally {
     if (timeoutId) {

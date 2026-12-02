@@ -10,7 +10,7 @@ config.init({
   YT_DLP_YOUTUBE_DOWNLOAD_TIMEOUT_MS: 1200000,
 } as Parameters<typeof config.init>[0]);
 
-function createHandler(fileCount: number, calls: string[][] = []) {
+function createHandler(fileCount: number, calls: string[][] = [], stdout = "") {
   return new XPlatformHandler({
     which: () => "/usr/bin/yt-dlp",
     runCommand: async (cmd) => {
@@ -24,7 +24,7 @@ function createHandler(fileCount: number, calls: string[][] = []) {
           "video",
         );
       }
-      return { exitCode: 0, stdout: "", stderr: "" };
+      return { exitCode: 0, stdout, stderr: "" };
     },
     getVideoMetadata: async () => ({
       width: 576,
@@ -83,15 +83,24 @@ describe("XPlatformHandler", () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  test("no file after --max-filesize abort -> oversize error", async () => {
-    const tempDir = mkdtempSync(path.join(os.tmpdir(), "lttdl-x-"));
-    await expect(
-      createHandler(0).download(
-        "https://x.com/a/status/1",
-        {},
-        { tempDir, maxFileSize: 1 },
-      ),
-    ).rejects.toThrow("too large");
-    rmSync(tempDir, { recursive: true, force: true });
-  });
+  test.each([
+    [
+      "[download] File is larger than max-filesize (2 bytes > 1 bytes). Aborting.",
+      "video is too large to upload",
+    ],
+    ["", "yt-dlp completed but produced no output file"],
+  ])(
+    "classifies a missing file based on yt-dlp output: %j",
+    async (stdout, message) => {
+      const tempDir = mkdtempSync(path.join(os.tmpdir(), "lttdl-x-"));
+      await expect(
+        createHandler(0, [], stdout).download(
+          "https://x.com/a/status/1",
+          {},
+          { tempDir, maxFileSize: 1 },
+        ),
+      ).rejects.toThrow(message);
+      rmSync(tempDir, { recursive: true, force: true });
+    },
+  );
 });

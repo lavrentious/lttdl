@@ -9,6 +9,23 @@ import { fileSizeToHumanReadable } from "src/utils/utils";
 
 export const MAX_LINK_MESSAGE_LENGTH = 4000;
 
+export function getSingleMediaFallbackText(
+  kind: "video" | "music",
+  variants: readonly (VideoVariant | MusicVariant)[],
+  maxFileSizeMb: number,
+): string {
+  const maxFileSize = maxFileSizeMb * 1024 * 1024;
+  const allOversized =
+    variants.length > 0 &&
+    variants.every((variant) =>
+      variant.downloaded ? variant.size > maxFileSize : variant.skippedForSize,
+    );
+
+  return allOversized
+    ? `${kind} exceeds Telegram's ${maxFileSizeMb} MB upload limit. sending links instead.`
+    : `could not download ${kind}. sending links instead.`;
+}
+
 export function splitLinkBlock(
   block: string,
   maxLength = MAX_LINK_MESSAGE_LENGTH,

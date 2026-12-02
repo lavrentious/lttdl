@@ -16,7 +16,6 @@ import { formatSizeMegabytes } from "src/dl/size-guard";
 import type { DownloadExecutionResult, DownloadOptions } from "src/dl/types";
 import {
   DownloadError,
-  isCancelledError,
   OperationCancelledError,
 } from "src/errors/download-error";
 import { config } from "src/utils/env-validation";
@@ -59,8 +58,6 @@ type DownloadMetadata = {
   album?: string;
   playlist_title?: string;
   thumbnail?: string;
-  filesize?: number;
-  filesize_approx?: number;
   formats?: DownloadFormat[];
 };
 
@@ -189,26 +186,6 @@ function formatCompatibilityScore(format: DownloadFormat): number {
   return score;
 }
 
-function buildAudioOversizeMessage(
-  options: {
-    estimatedSizeBytes?: number;
-    exact?: boolean;
-  } = {},
-): string {
-  if (
-    typeof options.estimatedSizeBytes === "number" &&
-    Number.isFinite(options.estimatedSizeBytes)
-  ) {
-    return options.exact
-      ? `audio is too large to upload (${formatSizeMegabytes(options.estimatedSizeBytes)})`
-      : `audio is likely too large to upload (about ${formatSizeMegabytes(options.estimatedSizeBytes)})`;
-  }
-
-  return options.exact
-    ? "audio is too large to upload"
-    : "audio is likely too large to upload";
-}
-
 function estimateMp3SizeBytes(
   durationSeconds: number,
   bitrateKbps: number,
@@ -221,9 +198,9 @@ function estimateMp3SizeBytes(
 function chooseMp3AudioQuality(
   durationSeconds: number | undefined,
   maxFileSize?: number,
-): { value: string; estimatedSizeBytes?: number; exact: boolean } {
+): string {
   if (!maxFileSize || !durationSeconds || durationSeconds <= 0) {
-    return { value: "0", exact: false };
+    return "0";
   }
 
   const v0Estimate = estimateMp3SizeBytes(
@@ -231,11 +208,7 @@ function chooseMp3AudioQuality(
     MP3_V0_ESTIMATED_BITRATE_KBPS,
   );
   if (v0Estimate <= maxFileSize) {
-    return {
-      value: "0",
-      estimatedSizeBytes: v0Estimate,
-      exact: false,
-    };
+    return "0";
   }
 
   const bitrate = MP3_TARGET_BITRATES_KBPS.find(
@@ -243,28 +216,22 @@ function chooseMp3AudioQuality(
       estimateMp3SizeBytes(durationSeconds, candidate) <= maxFileSize,
   );
   if (!bitrate) {
+    const minimumSize = estimateMp3SizeBytes(
+      durationSeconds,
+      MP3_TARGET_BITRATES_KBPS.at(-1)!,
+    );
     throw new DownloadError(
-      buildAudioOversizeMessage({
-        estimatedSizeBytes: estimateMp3SizeBytes(
-          durationSeconds,
-          MP3_TARGET_BITRATES_KBPS.at(-1)!,
-        ),
-        exact: true,
-      }),
+      `audio is likely too large to upload (about ${formatSizeMegabytes(minimumSize)} at the lowest MP3 bitrate)`,
     );
   }
 
-  return {
-    value: `${bitrate}K`,
-    estimatedSizeBytes: estimateMp3SizeBytes(durationSeconds, bitrate),
-    exact: true,
-  };
+  return `${bitrate}K`;
 }
 
 function chooseAudioDownloadFormat(
   metadata: DownloadMetadata,
   maxFileSize?: number,
-): { formatArgs: string[]; estimatedSizeBytes?: number; description: string } {
+): string {
   const duration = metadata.duration;
   const audioCandidates = keepOriginalAudioTrackFormats(
     (metadata.formats || [])
@@ -275,11 +242,6 @@ function chooseAudioDownloadFormat(
       formatId: format.format_id!,
       hasVideo: formatHasVideo(format),
       estimatedSizeBytes: estimateFormatSizeBytes(format, duration),
-      effectiveAudioBitrateKbps: getEffectiveAudioBitrateKbps(format),
-      audioQualityScore:
-        getEffectiveAudioBitrateKbps(format) *
-        getAudioCodecQualityMultiplier(format),
-      totalBitrateKbps: getFormatBitrateKbps(format),
       score:
         getEffectiveAudioBitrateKbps(format) *
           getAudioCodecQualityMultiplier(format) *
@@ -287,12 +249,6 @@ function chooseAudioDownloadFormat(
         getFormatBitrateKbps(format) * 1_000 +
         formatCompatibilityScore(format),
     }))
-    .filter(
-      (candidate) =>
-        maxFileSize === undefined ||
-        candidate.estimatedSizeBytes === undefined ||
-        candidate.estimatedSizeBytes <= maxFileSize,
-    )
     .sort((a, b) => {
       if (b.score !== a.score) {
         return b.score - a.score;
@@ -308,37 +264,20 @@ function chooseAudioDownloadFormat(
       );
     });
 
-  const bestCandidate = audioCandidates[0];
-  if (bestCandidate) {
-    return {
-      formatArgs: ["-f", bestCandidate.formatId],
-      estimatedSizeBytes: bestCandidate.estimatedSizeBytes,
-      description:
-        `audio format ${bestCandidate.formatId} ` +
-        `(${Math.round(bestCandidate.audioQualityScore || bestCandidate.totalBitrateKbps)}q` +
-        `${bestCandidate.hasVideo ? ", progressive" : ", audio only"})`,
-    };
-  }
+  const bestFit = audioCandidates.find(
+    (candidate) =>
+      maxFileSize === undefined ||
+      candidate.estimatedSizeBytes === undefined ||
+      candidate.estimatedSizeBytes <= maxFileSize,
+  );
 
-  if (maxFileSize !== undefined) {
-    const fallbackEstimate =
-      typeof metadata.filesize === "number"
-        ? metadata.filesize
-        : typeof metadata.filesize_approx === "number"
-          ? metadata.filesize_approx
-          : undefined;
-    throw new DownloadError(
-      buildAudioOversizeMessage({
-        estimatedSizeBytes: fallbackEstimate,
-        exact: fallbackEstimate !== undefined,
-      }),
-    );
-  }
-
-  return {
-    formatArgs: ["-f", "ba"],
-    description: "best available audio format",
-  };
+  // The upload limit applies to the converted MP3, not the source stream.
+  return (
+    bestFit?.formatId ??
+    audioCandidates.find((candidate) => !candidate.hasVideo)?.formatId ??
+    audioCandidates[0]?.formatId ??
+    "ba/b"
+  );
 }
 
 async function fetchMetadata(
@@ -593,13 +532,8 @@ export class YoutubeMusicProvider implements MusicProvider {
         this.deps.runCommand,
         result.url,
         options?.signal,
-      ).catch((error) => {
-        if (isCancelledError(error)) {
-          throw error;
-        }
-        return {} as DownloadMetadata;
-      });
-      const audioPlan = chooseAudioDownloadFormat(
+      );
+      const format = chooseAudioDownloadFormat(
         prefetchMetadata,
         options?.maxFileSize,
       );
@@ -609,12 +543,13 @@ export class YoutubeMusicProvider implements MusicProvider {
       );
       const { exitCode, stdout, stderr } = await this.deps.runCommand(
         buildYtDlpArgs([
-          ...audioPlan.formatArgs,
+          "-f",
+          format,
           "--extract-audio",
           "--audio-format",
           "mp3",
           "--audio-quality",
-          mp3Quality.value,
+          mp3Quality,
           "--concurrent-fragments",
           String(config.get("YT_DLP_CONCURRENT_FRAGMENTS")),
           "--add-metadata",

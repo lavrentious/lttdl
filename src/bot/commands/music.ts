@@ -39,6 +39,7 @@ import { escapeMarkdownV2 } from "src/utils/utils";
 import {
   buildSingleMediaLinksMessage,
   generateMusicLinksEntry,
+  getSingleMediaFallbackText,
   sendChunkedLinks,
 } from "./download-presentation";
 
@@ -243,7 +244,7 @@ async function sendMusicResult(params: {
   if (!validFiles.length) {
     deleteMessageSafe(ctx, loadingMessage);
     await ctx.reply(
-      `music was downloaded, but it exceeds ${maxFileSizeMb}mb and Telegram doesn't allow sending such big files.`,
+      getSingleMediaFallbackText("music", variants, maxFileSizeMb),
     );
     await sendChunkedLinks(ctx, links);
     cleanup();
