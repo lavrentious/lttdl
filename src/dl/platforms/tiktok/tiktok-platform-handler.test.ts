@@ -3,7 +3,11 @@ import {
   reconcileTiktokResults,
   resolveTiktokWithFallback,
 } from "./tiktok-platform-handler";
-import type { TiktokProvider, TiktokProviderResult } from "./types";
+import {
+  normalizeTiktokProviders,
+  type TiktokProvider,
+  type TiktokProviderResult,
+} from "./types";
 
 function audioResult(provider: TiktokProvider): TiktokProviderResult {
   return {
@@ -142,6 +146,21 @@ describe("reconcileTiktokResults", () => {
     expect(
       resolved.entries.every((entry) => entry.variants[0]?.provider === "v3"),
     ).toBe(true);
+  });
+});
+
+describe("normalizeTiktokProviders", () => {
+  test("keeps known providers only, without duplicates, in canonical order", () => {
+    expect(normalizeTiktokProviders(["v3", "v1", "v3", "bogus"])).toEqual([
+      "v1",
+      "v3",
+    ]);
+  });
+
+  test("throws when nothing usable is left", () => {
+    expect(() => normalizeTiktokProviders(["bogus"])).toThrow(
+      "at least one tiktok provider must be enabled",
+    );
   });
 });
 

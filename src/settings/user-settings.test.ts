@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "fs";
 import os from "os";
 import path from "path";
-import { config } from "src/utils/env-validation";
+import { type Env, config } from "src/utils/env-validation";
 import {
   getDefaultUserSettings,
   getUserSettings,
@@ -20,12 +20,13 @@ import {
 } from "./user-settings";
 
 const testDbDir = mkdtempSync(path.join(os.tmpdir(), "lttdl-settings-"));
-config.init({
+const testEnv: Env = {
   NODE_ENV: "test",
   BOT_TOKEN: "test",
   TEMP_DIR: testDbDir,
   DB_PATH: path.join(testDbDir, "app.db"),
   YT_DLP_COOKIES_PATH: path.join(testDbDir, "cookies.txt"),
+  TIKTOK_DEFAULT_PROVIDERS: ["v2"],
   BOT_MAX_FILE_SIZE_MB: 50,
   BOT_PROGRESS_UPDATE_INTERVAL_MS: 1200,
   BOT_MAX_ACTIVE_JOBS_PER_USER: 4,
@@ -59,14 +60,26 @@ config.init({
   FILE_SHARE_CLEANUP_INTERVAL_S: 300,
   FILE_SHARE_MAX_DIR_SIZE_MB: 0,
   FILE_SHARE_SERVER_PORT: 3000,
-});
+};
+config.init(testEnv);
 initUserSettingsDb();
 
 describe("user settings", () => {
   test("returns tiktok providers default", () => {
     const settings = getDefaultUserSettings();
 
-    expect(settings.platformPreferences.tiktok.providers).toEqual(["v1"]);
+    expect(settings.platformPreferences.tiktok.providers).toEqual(["v2"]);
+  });
+
+  test("takes the tiktok providers default from the env", () => {
+    config.init({ ...testEnv, TIKTOK_DEFAULT_PROVIDERS: ["v3"] });
+    try {
+      expect(
+        getDefaultUserSettings().platformPreferences.tiktok.providers,
+      ).toEqual(["v3"]);
+    } finally {
+      config.init(testEnv);
+    }
   });
 
   test("returns youtube preset default", () => {

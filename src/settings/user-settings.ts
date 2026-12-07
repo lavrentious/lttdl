@@ -7,7 +7,7 @@ import {
   type MusicSearchProviderId,
 } from "src/dl/music/types";
 import {
-  ALL_TIKTOK_PROVIDERS,
+  normalizeTiktokProviders,
   type TiktokProvider,
 } from "src/dl/platforms/tiktok/types";
 import {
@@ -102,49 +102,12 @@ type UserSettingsRow = {
   spoiler_mode: string;
 };
 
-const DEFAULT_TIKTOK_PROVIDERS: TiktokProvider[] = ["v1"];
-const DEFAULT_USER_SETTINGS: UserSettings = {
-  verboseOutput: false,
-  fileShareMode: DEFAULT_FILE_SHARE_MODE,
-  spoilerMode: DEFAULT_SPOILER_MODE,
-  platformPreferences: {
-    tiktok: {
-      providers: DEFAULT_TIKTOK_PROVIDERS,
-    },
-    youtube: {
-      preset: DEFAULT_YOUTUBE_PRESET,
-    },
-    music: {
-      searchProvider: DEFAULT_MUSIC_SEARCH_PROVIDER,
-      searchWithCookies: false,
-    },
-  },
-};
-
 let db: Database | null = null;
 
-function sortTiktokProviders(providers: TiktokProvider[]): TiktokProvider[] {
-  return [...providers].sort(
-    (a, b) => ALL_TIKTOK_PROVIDERS.indexOf(a) - ALL_TIKTOK_PROVIDERS.indexOf(b),
-  );
-}
-
-function normalizeTiktokProviders(
-  providers: readonly (string | TiktokProvider)[],
-): TiktokProvider[] {
-  const uniqueProviders = Array.from(
-    new Set(
-      providers.filter((provider): provider is TiktokProvider =>
-        ALL_TIKTOK_PROVIDERS.includes(provider as TiktokProvider),
-      ),
-    ),
-  );
-
-  if (!uniqueProviders.length) {
-    throw new Error("at least one tiktok provider must be enabled");
-  }
-
-  return sortTiktokProviders(uniqueProviders);
+// the configured default is only available once the env has been validated,
+// so this can't be a module level constant
+export function getDefaultTiktokProviders(): TiktokProvider[] {
+  return [...config.get("TIKTOK_DEFAULT_PROVIDERS")];
 }
 
 function normalizeYoutubePreset(value: string): YoutubePreset {
@@ -197,7 +160,7 @@ function parseTiktokProviders(value: string): TiktokProvider[] {
     logger.warn(
       `failed to parse user settings tiktok providers: ${String(err)}`,
     );
-    return [...DEFAULT_TIKTOK_PROVIDERS];
+    return getDefaultTiktokProviders();
   }
 }
 
@@ -326,23 +289,19 @@ export function initUserSettingsDb() {
 
 export function getDefaultUserSettings(): UserSettings {
   return {
-    verboseOutput: DEFAULT_USER_SETTINGS.verboseOutput,
-    fileShareMode: DEFAULT_USER_SETTINGS.fileShareMode,
-    spoilerMode: DEFAULT_USER_SETTINGS.spoilerMode,
+    verboseOutput: false,
+    fileShareMode: DEFAULT_FILE_SHARE_MODE,
+    spoilerMode: DEFAULT_SPOILER_MODE,
     platformPreferences: {
       tiktok: {
-        providers: [
-          ...DEFAULT_USER_SETTINGS.platformPreferences.tiktok.providers,
-        ],
+        providers: getDefaultTiktokProviders(),
       },
       youtube: {
-        preset: DEFAULT_USER_SETTINGS.platformPreferences.youtube.preset,
+        preset: DEFAULT_YOUTUBE_PRESET,
       },
       music: {
-        searchProvider:
-          DEFAULT_USER_SETTINGS.platformPreferences.music.searchProvider,
-        searchWithCookies:
-          DEFAULT_USER_SETTINGS.platformPreferences.music.searchWithCookies,
+        searchProvider: DEFAULT_MUSIC_SEARCH_PROVIDER,
+        searchWithCookies: false,
       },
     },
   };

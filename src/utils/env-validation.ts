@@ -1,3 +1,9 @@
+import {
+  ALL_TIKTOK_PROVIDERS,
+  DEFAULT_TIKTOK_PROVIDERS,
+  isTiktokProvider,
+  normalizeTiktokProviders,
+} from "src/dl/platforms/tiktok/types";
 import { z } from "zod";
 
 function parseCsvEnv(value: string): string[] {
@@ -53,6 +59,23 @@ export const envSchema = z.object({
     .int()
     .positive()
     .default(10 * 60 * 1000),
+
+  // tiktok providers enabled by default (comma separated, e.g. v1,v2).
+  // users can still pick their own set in /settings
+  TIKTOK_DEFAULT_PROVIDERS: z
+    .string()
+    .default(DEFAULT_TIKTOK_PROVIDERS.join(","))
+    .transform(parseCsvEnv)
+    .superRefine((providers, ctx) => {
+      if (providers.length === 0 || !providers.every(isTiktokProvider)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `expected a comma separated list of tiktok providers (${ALL_TIKTOK_PROVIDERS.join(", ")}), got "${providers.join(", ")}"`,
+          input: providers,
+        });
+      }
+    })
+    .transform(normalizeTiktokProviders),
 
   // yt-dlp behavior. defaults seem ok, you probably shouldn't touch this (unless needed)
   YT_DLP_CONCURRENT_FRAGMENTS: z.coerce.number().int().positive().default(4),

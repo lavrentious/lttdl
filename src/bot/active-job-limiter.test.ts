@@ -14,6 +14,7 @@ config.init({
   TEMP_DIR: os.tmpdir(),
   DB_PATH: path.join(os.tmpdir(), "lttdl-active-jobs-test.db"),
   YT_DLP_COOKIES_PATH: path.join(os.tmpdir(), "lttdl-cookies.txt"),
+  TIKTOK_DEFAULT_PROVIDERS: ["v2"],
   BOT_MAX_FILE_SIZE_MB: 50,
   BOT_PROGRESS_UPDATE_INTERVAL_MS: 1200,
   BOT_MAX_ACTIVE_JOBS_PER_USER: 4,

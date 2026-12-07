@@ -25,6 +25,7 @@ import {
   ALL_SPOILER_MODES,
   FILE_SHARE_MODE_DESCRIPTIONS,
   FILE_SHARE_MODE_LABELS,
+  getDefaultTiktokProviders,
   getUserSettings,
   SPOILER_MODE_DESCRIPTIONS,
   updateUserFileShareMode,
@@ -42,10 +43,21 @@ import { config } from "src/utils/env-validation";
 const SETTINGS_CALLBACK_PREFIX = "settings";
 
 const TIKTOK_PROVIDER_DESCRIPTIONS: Record<TiktokProvider, string> = {
-  v1: "`v1` - TikTok's own API via `@tobyg74/tiktok-api-dl`; current default in this bot.",
+  v1: "`v1` - TikTok's own API via `@tobyg74/tiktok-api-dl`.",
   v2: "`v2` - `ssstik.io`; alternate source, misreads photo slideshows as audio on its own.",
   v3: "`v3` - `musicaldown.com`; alternate source, not recommended - very laggy",
 };
+
+function formatTiktokProviderDescriptions(): string {
+  const defaultProviders = getDefaultTiktokProviders();
+
+  return ALL_TIKTOK_PROVIDERS.map(
+    (provider) =>
+      `${TIKTOK_PROVIDER_DESCRIPTIONS[provider]}${
+        defaultProviders.includes(provider) ? " *(bot default)*" : ""
+      }`,
+  ).join("\n");
+}
 
 function icon(enabled: boolean): string {
   return enabled ? "✅" : "❌";
@@ -93,9 +105,7 @@ function formatProvidersMessage(userId: number): string {
     `enable the ones you want the bot to try for tiktok links.\n` +
     `at least one provider must stay enabled.\n\n` +
     `*current*: ${settings.platformPreferences.tiktok.providers.join(", ")}\n\n` +
-    `${TIKTOK_PROVIDER_DESCRIPTIONS.v1}\n` +
-    `${TIKTOK_PROVIDER_DESCRIPTIONS.v2}\n` +
-    `${TIKTOK_PROVIDER_DESCRIPTIONS.v3}`
+    formatTiktokProviderDescriptions()
   );
 }
 
