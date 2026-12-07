@@ -272,60 +272,38 @@ export async function ensureMp4Video(
 // telegram ignores thumbnails that exceed 320px on either side or 200kb in size
 const THUMBNAIL_MAX_DIMENSION = 320;
 
-// clips often open on a black or fading-in frame, so preview a moment in
-const THUMBNAIL_SEEK_SECONDS = 1;
-
+// the thumbnail is always the very first frame of the video
 export async function generateVideoThumbnail(
   videoPath: string,
   outputPath: string,
-  seekSeconds = THUMBNAIL_SEEK_SECONDS,
 ): Promise<void> {
   if (existsSync(outputPath)) {
     rmSync(outputPath);
   }
 
-  // a seek past the end of the clip yields nothing, so fall back to the first frame
-  const seekPoints = seekSeconds > 0 ? [seekSeconds, 0] : [0];
-  let lastError: unknown;
-  for (const seekPoint of seekPoints) {
-    try {
-      await runFfmpeg(
-        [
-          "-y",
-          // keep the failure log to the error instead of the version banner
-          "-v",
-          "error",
-          "-ss",
-          String(seekPoint),
-          "-i",
-          videoPath,
-          "-frames:v",
-          "1",
-          "-vf",
-          `scale=${THUMBNAIL_MAX_DIMENSION}:${THUMBNAIL_MAX_DIMENSION}:force_original_aspect_ratio=decrease`,
-          "-q:v",
-          "3",
-          "-update",
-          "1",
-          outputPath,
-        ],
-        "ffmpeg thumbnail",
-      );
-      if (existsSync(outputPath)) {
-        return;
-      }
-      lastError = new Error("ffmpeg produced no thumbnail");
-    } catch (error) {
-      lastError = error;
-    }
-    if (existsSync(outputPath)) {
-      rmSync(outputPath);
-    }
+  await runFfmpeg(
+    [
+      "-y",
+      // keep the failure log to the error instead of the version banner
+      "-v",
+      "error",
+      "-i",
+      videoPath,
+      "-frames:v",
+      "1",
+      "-vf",
+      `scale=${THUMBNAIL_MAX_DIMENSION}:${THUMBNAIL_MAX_DIMENSION}:force_original_aspect_ratio=decrease`,
+      "-q:v",
+      "3",
+      "-update",
+      "1",
+      outputPath,
+    ],
+    "ffmpeg thumbnail",
+  );
+  if (!existsSync(outputPath)) {
+    throw new Error("ffmpeg produced no thumbnail");
   }
-
-  throw lastError instanceof Error
-    ? lastError
-    : new Error(String(lastError ?? "thumbnail generation failed"));
 }
 
 // telegram clients show no preview for a video that arrives without a thumbnail until it is

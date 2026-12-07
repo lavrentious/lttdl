@@ -52,7 +52,6 @@ const testEnv: Env = {
 config.init(testEnv);
 
 const clipPath = path.join(testDir, "clip.mp4");
-const shortClipPath = path.join(testDir, "short.mp4");
 
 async function meanBrightness(imagePath: string): Promise<number> {
   const { channels } = await sharp(imagePath).stats();
@@ -62,11 +61,8 @@ async function meanBrightness(imagePath: string): Promise<number> {
 }
 
 beforeAll(async () => {
-  // black for half a second, then white
-  await Promise.all([
-    renderTestClip(clipPath, "black", "white", "white"),
-    renderTestClip(shortClipPath, "black"),
-  ]);
+  // black for half a second, then white: a thumbnail of the opening is dark
+  await renderTestClip(clipPath, "black", "white", "white");
 });
 
 process.on("exit", () => {
@@ -90,24 +86,10 @@ test("generateVideoThumbnail creates a jpeg within telegram's limits", async () 
   expect(metadata.height).toBe(320);
 });
 
-test("generateVideoThumbnail skips the opening frame by default", async () => {
-  const previewPath = path.join(testDir, "preview.jpg");
-  const openingPath = path.join(testDir, "opening.jpg");
+test("generateVideoThumbnail takes the first frame of the video", async () => {
+  const thumbnailPath = path.join(testDir, "first-frame.jpg");
 
-  await generateVideoThumbnail(clipPath, previewPath);
-  await generateVideoThumbnail(clipPath, openingPath, 0);
-
-  expect(await meanBrightness(previewPath)).toBeGreaterThan(200);
-  expect(await meanBrightness(openingPath)).toBeLessThan(50);
-});
-
-test("generateVideoThumbnail falls back to the first frame of shorter clips", async () => {
-  const thumbnailPath = path.join(testDir, "short.jpg");
-
-  // the default seek lands past the end of a half second clip
-  await expect(
-    generateVideoThumbnail(shortClipPath, thumbnailPath),
-  ).resolves.toBeUndefined();
+  await generateVideoThumbnail(clipPath, thumbnailPath);
 
   expect(await meanBrightness(thumbnailPath)).toBeLessThan(50);
 });
