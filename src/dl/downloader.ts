@@ -1,6 +1,8 @@
+import { rmSync } from "fs";
 import { DownloadError, toDownloadError } from "src/errors/download-error";
 import { mapWithConcurrency, throwIfAborted } from "src/utils/async";
 import { config } from "src/utils/env-validation";
+import { createVideoThumbnail } from "src/utils/video";
 import { AssetDownloader } from "./asset-downloader";
 import { AssetProcessor } from "./asset-processor";
 import type { PlatformHandler, ResolveContext } from "./platform-handler";
@@ -424,6 +426,63 @@ async function buildAudioResult(
   };
 }
 
+type DownloadedVideoVariant = Extract<VideoVariant, { downloaded: true }>;
+
+function listDownloadedVideoVariants(
+  res: DownloadResult,
+): DownloadedVideoVariant[] {
+  const candidates: VideoVariant[] =
+    res.contentType === "video"
+      ? res.variants
+      : res.contentType === "gallery"
+        ? res.entries.flatMap((entry) =>
+            entry.kind === "video" ? entry.variants : [],
+          )
+        : [];
+  return candidates.filter(
+    (variant): variant is DownloadedVideoVariant => variant.downloaded,
+  );
+}
+
+// the one place every platform's video goes through, whichever way it was
+// downloaded: telegram clients show no preview for a video that arrives
+// without a thumbnail until it is fully downloaded, so each one leaves with
+// a thumbnail that is cleaned up together with its video
+async function attachVideoThumbnails(
+  result: DownloadExecutionResult,
+): Promise<DownloadExecutionResult> {
+  const variants = listDownloadedVideoVariants(result.res);
+  const thumbnailPaths = await mapWithConcurrency(
+    variants,
+    MAX_DOWNLOAD_CONCURRENCY,
+    async (variant) => {
+      const thumbnailPath = await createVideoThumbnail(variant.path);
+      if (thumbnailPath) {
+        variant.payload.thumbnailPath = thumbnailPath;
+      }
+      return thumbnailPath;
+    },
+  );
+  const generated = thumbnailPaths.filter(
+    (thumbnailPath): thumbnailPath is string => !!thumbnailPath,
+  );
+  if (!generated.length) {
+    return result;
+  }
+
+  return {
+    res: result.res,
+    cleanup: () => {
+      for (const thumbnailPath of generated) {
+        try {
+          rmSync(thumbnailPath, { force: true });
+        } catch {}
+      }
+      result.cleanup();
+    },
+  };
+}
+
 export async function downloadContent(
   url: string,
   context: ResolveContext = {},
@@ -434,7 +493,9 @@ export async function downloadContent(
     throwIfAborted(options.signal);
     const handler = router.resolveHandler(url);
     if (handler.download) {
-      return await handler.download(url, context, options);
+      return await attachVideoThumbnails(
+        await handler.download(url, context, options),
+      );
     }
 
     if (!handler.resolve) {
@@ -478,12 +539,12 @@ export async function downloadContent(
       );
     }
 
-    return {
+    return await attachVideoThumbnails({
       res,
       cleanup: () => {
         res.variants.flat(1).forEach(cleanupVariant);
       },
-    };
+    });
   } catch (error) {
     throw toDownloadError(error);
   }

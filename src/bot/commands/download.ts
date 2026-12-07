@@ -279,6 +279,9 @@ function getGalleryUploadableMedia(
     media.push({
       index,
       media: InputMediaBuilder.video(new InputFile(uploaded.path), {
+        thumbnail: uploaded.payload.thumbnailPath
+          ? new InputFile(uploaded.payload.thumbnailPath)
+          : undefined,
         has_spoiler: shouldUseSpoiler(spoilerMode, uploaded.contentRating),
       }),
     });
@@ -501,6 +504,9 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
             height: variant.payload.resolution.height,
             duration: variant.payload.durationSeconds,
             supports_streaming: true,
+            thumbnail: variant.payload.thumbnailPath
+              ? new InputFile(variant.payload.thumbnailPath)
+              : undefined,
             has_spoiler: shouldUseSpoiler(
               userSettings.spoilerMode,
               variant.contentRating,

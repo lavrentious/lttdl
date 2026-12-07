@@ -269,6 +269,85 @@ export async function ensureMp4Video(
   );
 }
 
+// telegram ignores thumbnails that exceed 320px on either side or 200kb in size
+const THUMBNAIL_MAX_DIMENSION = 320;
+
+// clips often open on a black or fading-in frame, so preview a moment in
+const THUMBNAIL_SEEK_SECONDS = 1;
+
+export async function generateVideoThumbnail(
+  videoPath: string,
+  outputPath: string,
+  seekSeconds = THUMBNAIL_SEEK_SECONDS,
+): Promise<void> {
+  if (existsSync(outputPath)) {
+    rmSync(outputPath);
+  }
+
+  // a seek past the end of the clip yields nothing, so fall back to the first frame
+  const seekPoints = seekSeconds > 0 ? [seekSeconds, 0] : [0];
+  let lastError: unknown;
+  for (const seekPoint of seekPoints) {
+    try {
+      await runFfmpeg(
+        [
+          "-y",
+          // keep the failure log to the error instead of the version banner
+          "-v",
+          "error",
+          "-ss",
+          String(seekPoint),
+          "-i",
+          videoPath,
+          "-frames:v",
+          "1",
+          "-vf",
+          `scale=${THUMBNAIL_MAX_DIMENSION}:${THUMBNAIL_MAX_DIMENSION}:force_original_aspect_ratio=decrease`,
+          "-q:v",
+          "3",
+          "-update",
+          "1",
+          outputPath,
+        ],
+        "ffmpeg thumbnail",
+      );
+      if (existsSync(outputPath)) {
+        return;
+      }
+      lastError = new Error("ffmpeg produced no thumbnail");
+    } catch (error) {
+      lastError = error;
+    }
+    if (existsSync(outputPath)) {
+      rmSync(outputPath);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(String(lastError ?? "thumbnail generation failed"));
+}
+
+// telegram clients show no preview for a video that arrives without a thumbnail until it is
+// fully downloaded, and telegram's server-side generation is not reliable for every source,
+// so every video is sent with one. never throws: a failed thumbnail must not lose the video
+export async function createVideoThumbnail(
+  videoPath: string,
+): Promise<string | undefined> {
+  const thumbnailPath = `${videoPath}.thumb.jpg`;
+  try {
+    await generateVideoThumbnail(videoPath, thumbnailPath);
+    return thumbnailPath;
+  } catch (error) {
+    logger.warn(
+      `failed to generate a thumbnail for ${videoPath}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return undefined;
+  }
+}
+
 export function moveFile(sourcePath: string, targetPath: string): void {
   if (sourcePath === targetPath) {
     return;

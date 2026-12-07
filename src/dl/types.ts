@@ -60,6 +60,7 @@ export type VideoVariant = ContentVariant<{
   resolution: { width: number; height: number };
   details?: string;
   durationSeconds?: number;
+  thumbnailPath?: string;
 }>;
 
 export type PhotoVariant = ContentVariant<{
