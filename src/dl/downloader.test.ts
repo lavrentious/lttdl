@@ -5,6 +5,7 @@ import path from "path";
 import { DownloadError } from "src/errors/download-error";
 import { type Env, config } from "src/utils/env-validation";
 import { renderTestClip } from "src/utils/test-video";
+import { pathToFileURL } from "url";
 import { DownloadRouter, downloadContent } from "./downloader";
 import type { PlatformHandler } from "./platform-handler";
 import type { DownloadExecutionResult } from "./types";
@@ -247,5 +248,71 @@ describe("downloadContent thumbnails", () => {
     expect(await downloadContent(url, {}, {}, serving(original))).toBe(
       original,
     );
+  });
+});
+
+describe("downloadContent descriptions", () => {
+  // a router whose handler resolves a local clip the way a platform that
+  // only reports links does, caption included
+  function resolving(description?: string | null): DownloadRouter {
+    return new DownloadRouter([
+      {
+        platform: "tiktok",
+        canHandle: () => true,
+        resolve: async () => ({
+          platform: "tiktok",
+          kind: "video",
+          title: null,
+          description,
+          entries: [
+            {
+              entryId: "primary",
+              role: "primary",
+              variants: [{ url: pathToFileURL(clipPath).href, provider: "v1" }],
+            },
+          ],
+        }),
+      },
+    ]);
+  }
+
+  test("carries the resolved description over to the download", async () => {
+    const { res, cleanup } = await downloadContent(
+      url,
+      { extractDescription: true },
+      { strategy: "single" },
+      resolving("a caption"),
+    );
+
+    expect(res.contentType).toBe("video");
+    expect(res.description).toBe("a caption");
+
+    cleanup();
+
+    expect(existsSync(clipThumbnailPath)).toBe(false);
+  });
+
+  test("leaves the description out when the platform reports none", async () => {
+    const { res, cleanup } = await downloadContent(
+      url,
+      { extractDescription: true },
+      { strategy: "single" },
+      resolving(null),
+    );
+
+    expect(res.description).toBeNull();
+
+    cleanup();
+  });
+
+  test("does not expose a provider caption without opting in", async () => {
+    const { res, cleanup } = await downloadContent(
+      url,
+      {},
+      { strategy: "single" },
+      resolving("a caption"),
+    );
+    expect(res.description).toBeUndefined();
+    cleanup();
   });
 });

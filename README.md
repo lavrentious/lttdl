@@ -141,6 +141,7 @@ all config is via environment variables. see `example.env` for the full referenc
 per-user configuration, accessible via the `/settings` command:
 
 - **verbose output** — send source link details after every download
+- **extract descriptions** (off by default) — attach the author's description to tiktok downloads when available. descriptions longer than telegram's 1024-character caption limit continue in a reply to the media
 - **tiktok providers** — which extraction backends to try (v1 / v2 / v3, at least one required)
 - **youtube preset** — quality and format preference for youtube downloads (`auto-video-audio`, `best`, `fast-1080`, `fast-720`, `auto-audio-only`, `best-audio`, `mid-audio`)
 - **music search provider** — `youtube music` (songs section) or `youtube` (video results)

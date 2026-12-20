@@ -91,6 +91,12 @@ export class TiktokV3Provider implements TiktokProviderAdapter {
   }
 }
 
+// the scrapers hand out captions with stray whitespace, and an empty string
+// when the page carries none at all
+function normalizeDescription(desc: unknown): string | null {
+  return typeof desc === "string" ? desc.trim() || null : null;
+}
+
 function normalizeV1Response(res: TiktokAPIResponse): TiktokProviderResult {
   const result = res.result!;
   const kind = normalizeKind(result.type);
@@ -99,6 +105,7 @@ function normalizeV1Response(res: TiktokAPIResponse): TiktokProviderResult {
     provider: "v1",
     kind,
     title: kind === "audio" ? result.music?.title || null : null,
+    description: normalizeDescription(result.desc),
     entries: normalizeEntries("v1", kind, {
       videoUrls: result.video?.playAddr || [],
       videoDuration: result.video?.duration || undefined,
@@ -117,6 +124,7 @@ function normalizeV2Response(res: SSSTikResponse): TiktokProviderResult {
     provider: "v2",
     kind,
     title: null,
+    description: normalizeDescription(result.desc),
     entries: normalizeEntries("v2", kind, {
       videoUrls: result.video?.playAddr || [],
       imageUrls: result.images || [],
@@ -133,6 +141,7 @@ function normalizeV3Response(res: MusicalDownResponse): TiktokProviderResult {
     provider: "v3",
     kind,
     title: null,
+    description: normalizeDescription(result.desc),
     entries: normalizeEntries("v3", kind, {
       videoUrls: [result.videoHD, result.videoSD].filter(
         (value): value is string => !!value,

@@ -12,6 +12,7 @@ import type {
 } from "../../types";
 import type { TiktokProviderAdapter } from "./provider";
 import { TIKTOK_PROVIDER_REGISTRY } from "./providers";
+import { fetchTiktokCaption } from "./tiktok-caption";
 import {
   ALL_TIKTOK_PROVIDERS,
   type TiktokProvider,
@@ -111,6 +112,9 @@ export function reconcileTiktokResults(
   const compatible = results.filter((result) => result.kind === kind);
   const title =
     compatible.map((result) => result.title).find((value) => !!value) || null;
+  // providers are tried in canonical order, so tiktok's own api (v1) wins
+  const description =
+    compatible.find((result) => result.description)?.description ?? null;
   const entries = mergeEntriesById(compatible);
 
   if (!entries.length) {
@@ -121,6 +125,7 @@ export function reconcileTiktokResults(
     platform: "tiktok",
     kind,
     title,
+    description,
     entries,
   };
 }
@@ -153,18 +158,26 @@ export class TiktokPlatformHandler implements PlatformHandler {
     const providerIds = requestedProviders?.length
       ? Array.from(new Set(requestedProviders))
       : ALL_TIKTOK_PROVIDERS;
-
-    return await resolveTiktokWithFallback(providerIds, async (ids) => {
-      const settled = await Promise.allSettled(
-        ids.map(async (providerId) => {
-          const Provider = TIKTOK_PROVIDER_REGISTRY[providerId];
-          return await resolveWithRetry(new Provider(), url, options?.signal);
-        }),
-      );
-      return settled.flatMap((result) =>
-        result.status === "fulfilled" ? [result.value] : [],
-      );
-    });
+    return await resolveTiktokWithFallback(
+      providerIds,
+      async (ids) => {
+        const settled = await Promise.allSettled(
+          ids.map(async (providerId) => {
+            const Provider = TIKTOK_PROVIDER_REGISTRY[providerId];
+            return await resolveWithRetry(new Provider(), url, options?.signal);
+          }),
+        );
+        return settled.flatMap((result) =>
+          result.status === "fulfilled" ? [result.value] : [],
+        );
+      },
+      {
+        extractDescription: context?.extractDescription,
+        descriptionFallback: () =>
+          fetchTiktokCaption(url, providerIds.includes("v2"), options?.signal),
+        signal: options?.signal,
+      },
+    );
   }
 }
 
@@ -173,6 +186,15 @@ export async function resolveTiktokWithFallback(
   resolveProviders: (
     providerIds: TiktokProvider[],
   ) => Promise<TiktokProviderResult[]>,
+  {
+    extractDescription = false,
+    descriptionFallback,
+    signal,
+  }: {
+    extractDescription?: boolean;
+    descriptionFallback?: () => Promise<string | null>;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<TiktokResolvedContent> {
   const results = await resolveProviders(providerIds);
 
@@ -188,7 +210,18 @@ export async function resolveTiktokWithFallback(
     results.push(...(await resolveProviders(fallbackIds)));
   }
 
-  return reconcileTiktokResults(results);
+  throwIfAborted(signal);
+  const resolved = reconcileTiktokResults(results);
+  if (!extractDescription) return { ...resolved, description: null };
+  if (resolved.description || !descriptionFallback) return resolved;
+
+  try {
+    resolved.description = await descriptionFallback();
+  } catch (error) {
+    logger.debug(`no tiktok caption: ${String(error)}`);
+  }
+  throwIfAborted(signal);
+  return resolved;
 }
 
 async function resolveWithRetry(

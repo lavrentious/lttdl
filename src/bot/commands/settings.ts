@@ -28,6 +28,7 @@ import {
   getDefaultTiktokProviders,
   getUserSettings,
   SPOILER_MODE_DESCRIPTIONS,
+  updateUserExtractDescription,
   updateUserFileShareMode,
   updateUserMusicSearchProvider,
   updateUserMusicSearchWithCookies,
@@ -72,6 +73,7 @@ function formatMainSettingsMessage(userId: number): string {
 
   const description =
     `verbose output controls whether the bot sends link details after successful downloads.\n` +
+    `extract descriptions adds the author's caption to tiktok downloads. long captions continue in a reply.\n` +
     `tiktok providers choose the internal extraction paths for tiktok links.\n` +
     `youtube preset chooses how youtube links are downloaded with yt-dlp.\n\n` +
     `music search provider chooses whether /music searches the YouTube Music songs section or regular YouTube videos before downloading.\n` +
@@ -84,6 +86,7 @@ function formatMainSettingsMessage(userId: number): string {
   const current =
     `*current*\n` +
     `verbose: ${settings.verboseOutput ? "on" : "off"}\n` +
+    `extract descriptions: ${settings.extractDescription ? "on" : "off"}\n` +
     `tiktok providers: ${settings.platformPreferences.tiktok.providers.join(", ")}\n` +
     `youtube preset: ${YOUTUBE_PRESET_LABELS[settings.platformPreferences.youtube.preset]}\n` +
     `music search provider: ${MUSIC_SEARCH_PROVIDER_LABELS[settings.platformPreferences.music.searchProvider]}\n` +
@@ -198,6 +201,11 @@ function buildMainSettingsKeyboard(userId: number): InlineKeyboard {
     .text(
       `verbose ${icon(settings.verboseOutput)}`,
       `${SETTINGS_CALLBACK_PREFIX}:toggle_verbose:${userId}`,
+    )
+    .row()
+    .text(
+      `extract descriptions ${icon(settings.extractDescription)}`,
+      `${SETTINGS_CALLBACK_PREFIX}:toggle_extract_description:${userId}`,
     )
     .row()
     .text(
@@ -337,6 +345,7 @@ function parseCallbackData(data: string):
         | "file_share_mode"
         | "spoiler_mode"
         | "toggle_verbose"
+        | "toggle_extract_description"
         | "toggle_music_search_cookies";
       userId: number;
     }
@@ -384,6 +393,7 @@ function parseCallbackData(data: string):
     parts[1] === "file_share_mode" ||
     parts[1] === "spoiler_mode" ||
     parts[1] === "toggle_verbose" ||
+    parts[1] === "toggle_extract_description" ||
     parts[1] === "toggle_music_search_cookies"
   ) {
     return { action: parts[1], userId };
@@ -496,6 +506,14 @@ export async function settingsCallbackQuery(
   if (parsed.action === "toggle_verbose") {
     const settings = getUserSettings(parsed.userId);
     updateUserVerboseOutput(parsed.userId, !settings.verboseOutput);
+    await editSettingsMessage(ctx, "main", parsed.userId);
+    await ctx.answerCallbackQuery();
+    return;
+  }
+
+  if (parsed.action === "toggle_extract_description") {
+    const settings = getUserSettings(parsed.userId);
+    updateUserExtractDescription(parsed.userId, !settings.extractDescription);
     await editSettingsMessage(ctx, "main", parsed.userId);
     await ctx.answerCallbackQuery();
     return;

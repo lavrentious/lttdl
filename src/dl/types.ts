@@ -36,6 +36,8 @@ export type ResolvedContent = {
   platform: Platform;
   kind: ContentKind;
   title: string | null;
+  // Author's caption for the entire post, independent of media variants.
+  description?: string | null;
   entries: ResolvedContentEntry[];
 };
 
@@ -86,7 +88,7 @@ export type GalleryEntry =
       variants: VideoVariant[];
     };
 
-export type DownloadResult =
+export type DownloadResult = { description?: string | null } & (
   | {
       contentType: "video";
       variants: VideoVariant[];
@@ -102,7 +104,8 @@ export type DownloadResult =
   | {
       contentType: "gallery";
       entries: GalleryEntry[];
-    };
+    }
+);
 
 export type DownloadStrategy = "all" | "single";
 

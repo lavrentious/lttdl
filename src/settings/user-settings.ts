@@ -76,6 +76,7 @@ export function shouldUseSpoiler(
 
 export type UserSettings = {
   verboseOutput: boolean;
+  extractDescription: boolean;
   fileShareMode: FileShareMode;
   spoilerMode: SpoilerMode;
   platformPreferences: {
@@ -94,6 +95,7 @@ export type UserSettings = {
 
 type UserSettingsRow = {
   verbose_output: number;
+  extract_description: number;
   tiktok_providers: string;
   youtube_preset: string;
   music_search_provider: string;
@@ -167,6 +169,7 @@ function parseTiktokProviders(value: string): TiktokProvider[] {
 function rowToUserSettings(row: UserSettingsRow): UserSettings {
   return {
     verboseOutput: Boolean(row.verbose_output),
+    extractDescription: normalizeBoolean(row.extract_description),
     fileShareMode: normalizeFileShareMode(row.file_share_mode),
     spoilerMode: normalizeSpoilerMode(row.spoiler_mode),
     platformPreferences: {
@@ -220,6 +223,12 @@ function ensureUserSettingsColumns(database: Database) {
       ALTER TABLE user_settings ADD COLUMN spoiler_mode TEXT NOT NULL DEFAULT 'none';
     `);
   } catch {}
+
+  try {
+    database.exec(`
+      ALTER TABLE user_settings ADD COLUMN extract_description INTEGER NOT NULL DEFAULT 0;
+    `);
+  } catch {}
 }
 
 function upsertUserSettings(
@@ -232,6 +241,7 @@ function upsertUserSettings(
         INSERT INTO user_settings (
           user_id,
           verbose_output,
+          extract_description,
           tiktok_providers,
           youtube_preset,
           music_search_provider,
@@ -240,9 +250,10 @@ function upsertUserSettings(
           spoiler_mode,
           updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(user_id) DO UPDATE SET
           verbose_output = excluded.verbose_output,
+          extract_description = excluded.extract_description,
           tiktok_providers = excluded.tiktok_providers,
           youtube_preset = excluded.youtube_preset,
           music_search_provider = excluded.music_search_provider,
@@ -255,6 +266,7 @@ function upsertUserSettings(
     .run(
       userId,
       Number(nextSettings.verboseOutput),
+      Number(nextSettings.extractDescription),
       JSON.stringify(nextSettings.platformPreferences.tiktok.providers),
       nextSettings.platformPreferences.youtube.preset,
       nextSettings.platformPreferences.music.searchProvider,
@@ -276,6 +288,7 @@ export function initUserSettingsDb() {
     CREATE TABLE IF NOT EXISTS user_settings (
       user_id INTEGER PRIMARY KEY,
       verbose_output INTEGER NOT NULL DEFAULT 0,
+      extract_description INTEGER NOT NULL DEFAULT 0,
       tiktok_providers TEXT NOT NULL DEFAULT '["v1"]',
       youtube_preset TEXT NOT NULL DEFAULT 'auto-video-audio',
       music_search_provider TEXT NOT NULL DEFAULT 'youtube-music',
@@ -290,6 +303,7 @@ export function initUserSettingsDb() {
 export function getDefaultUserSettings(): UserSettings {
   return {
     verboseOutput: false,
+    extractDescription: false,
     fileShareMode: DEFAULT_FILE_SHARE_MODE,
     spoilerMode: DEFAULT_SPOILER_MODE,
     platformPreferences: {
@@ -310,7 +324,7 @@ export function getDefaultUserSettings(): UserSettings {
 export function getUserSettings(userId: number): UserSettings {
   const row = getDbOrThrow()
     .query(
-      "SELECT verbose_output, tiktok_providers, youtube_preset, music_search_provider, music_search_with_cookies, file_share_mode, spoiler_mode FROM user_settings WHERE user_id = ?",
+      "SELECT verbose_output, extract_description, tiktok_providers, youtube_preset, music_search_provider, music_search_with_cookies, file_share_mode, spoiler_mode FROM user_settings WHERE user_id = ?",
     )
     .get(userId) as UserSettingsRow | null;
 
@@ -330,6 +344,18 @@ export function updateUserVerboseOutput(
   return upsertUserSettings(userId, {
     ...current,
     verboseOutput,
+  });
+}
+
+export function updateUserExtractDescription(
+  userId: number,
+  extractDescription: boolean,
+): UserSettings {
+  const current = getUserSettings(userId);
+
+  return upsertUserSettings(userId, {
+    ...current,
+    extractDescription: normalizeBoolean(extractDescription),
   });
 }
 

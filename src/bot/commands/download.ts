@@ -48,6 +48,8 @@ import {
   generateVideoLinksEntry,
   getSingleMediaFallbackText,
   sendChunkedLinks,
+  splitDescription,
+  splitDescriptionRemainder,
 } from "./download-presentation";
 import { musicSearchFromMessage, shouldFallbackToMusicSearch } from "./music";
 
@@ -119,6 +121,30 @@ function deleteMessageSafe(
 ) {
   if (!message) return;
   ctx.api.deleteMessage(message.chat.id, message.message_id).catch();
+}
+
+// the part of a description that didn't fit under the media follows as plain
+// text. it decorates a media message that already went out, so failing to
+// send it is logged rather than reported as a failed download
+async function sendDescriptionRemainder(
+  ctx: Filter<Context, "message">,
+  remainder: string,
+  mediaMessageId?: number,
+): Promise<void> {
+  if (!remainder) return;
+
+  try {
+    for (const chunk of splitDescriptionRemainder(remainder)) {
+      await ctx.reply(chunk, {
+        reply_parameters: mediaMessageId
+          ? { message_id: mediaMessageId, allow_sending_without_reply: true }
+          : undefined,
+        link_preview_options: { is_disabled: true },
+      });
+    }
+  } catch (err) {
+    logError(err);
+  }
 }
 
 function formatProgressBar(percent: number): string {
@@ -300,6 +326,7 @@ async function sendSingleMediaResult<T extends VideoVariant | MusicVariant>({
   variants,
   links,
   verboseOutput,
+  description,
   cleanup,
   onBeforeCleanup,
   sendMedia,
@@ -313,12 +340,17 @@ async function sendSingleMediaResult<T extends VideoVariant | MusicVariant>({
   variants: T[];
   links: string[];
   verboseOutput: boolean;
+  description?: string | null;
   cleanup: () => void;
   onBeforeCleanup?: (paths: string[], uploadFailed: boolean) => Promise<void>;
-  sendMedia: (variant: Extract<T, { downloaded: true }>) => Promise<unknown>;
+  sendMedia: (
+    variant: Extract<T, { downloaded: true }>,
+    caption?: string,
+  ) => Promise<{ message_id: number }>;
 }): Promise<void> {
   const maxFileSizeMb = config.get("BOT_MAX_FILE_SIZE_MB");
   const maxFileSize = maxFileSizeMb * 1024 * 1024;
+  const { caption, remainder } = splitDescription(description);
   const allDownloadedPaths = variants
     .filter((v): v is Extract<T, { downloaded: true }> => v.downloaded)
     .map((v) => v.path);
@@ -339,9 +371,11 @@ async function sendSingleMediaResult<T extends VideoVariant | MusicVariant>({
 
   const progressMessage = await ctx.reply(progressText);
   let uploadFailed = false;
+  let mediaMessageId: number | undefined;
   try {
     await ctx.api.sendChatAction(loadingMessage.chat.id, uploadAction);
-    await sendMedia(validFiles[0]!);
+    const sent = await sendMedia(validFiles[0]!, caption || undefined);
+    mediaMessageId = sent.message_id;
   } catch (err) {
     uploadFailed = true;
     logError(err);
@@ -357,6 +391,8 @@ async function sendSingleMediaResult<T extends VideoVariant | MusicVariant>({
     await sendChunkedLinks(ctx, links);
     return;
   }
+
+  await sendDescriptionRemainder(ctx, remainder, mediaMessageId);
 
   if (verboseOutput) {
     await sendChunkedLinks(ctx, [buildSingleMediaLinksMessage(links)]);
@@ -451,6 +487,7 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
         youtubePreset:
           youtubePresetOverride ??
           userSettings.platformPreferences.youtube.preset,
+        extractDescription: userSettings.extractDescription,
       },
       {
         strategy: downloadStrategy,
@@ -482,6 +519,7 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
         variants: res.variants,
         links,
         verboseOutput: userSettings.verboseOutput,
+        description: res.description,
         cleanup,
         onBeforeCleanup:
           userSettings.fileShareMode === "never"
@@ -498,8 +536,9 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
                   if (url) videoShareUrls.push(url);
                 }
               },
-        sendMedia: (variant) =>
+        sendMedia: (variant, caption) =>
           ctx.replyWithVideo(new InputFile(variant.path), {
+            caption,
             width: variant.payload.resolution.width,
             height: variant.payload.resolution.height,
             duration: variant.payload.durationSeconds,
@@ -523,10 +562,11 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
       );
       await ctx.api.sendChatAction(msg1.chat.id, "upload_photo");
       const imageLinks = buildImageLinksMessages(res.variants);
+      const { caption, remainder } = splitDescription(res.description);
 
       const media = res.variants
         .filter((variants) => variants.length)
-        .map((variants) => {
+        .map((variants, index) => {
           const downloaded = variants.filter((variant) => variant.downloaded);
           return InputMediaBuilder.photo(
             new InputFile(
@@ -535,6 +575,8 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
                 : variants[0]!.downloadUrl,
             ),
             {
+              // an album carries its caption on the first photo only
+              ...(index === 0 && caption ? { caption } : {}),
               has_spoiler: shouldUseSpoiler(
                 userSettings.spoilerMode,
                 variants[0]!.contentRating,
@@ -555,9 +597,11 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
       const imageShareResults: Array<{ label: number; url: string }> = [];
       let imageZipUrl: string | null = null;
       let uploadFailed = false;
+      let firstPhotoId: number | undefined;
       try {
         for (const chunk of chunkArray(media, MAX_MEDIA_GROUP_SIZE)) {
-          await ctx.replyWithMediaGroup(chunk);
+          const sent = await ctx.replyWithMediaGroup(chunk);
+          firstPhotoId ??= sent[0]?.message_id;
         }
       } catch (err) {
         uploadFailed = true;
@@ -590,6 +634,8 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
         return;
       }
 
+      await sendDescriptionRemainder(ctx, remainder, firstPhotoId);
+
       if (userSettings.verboseOutput) {
         await sendChunkedLinks(ctx, imageLinks);
       }
@@ -613,6 +659,7 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
         variants: res.variants,
         links,
         verboseOutput: userSettings.verboseOutput,
+        description: res.description,
         cleanup,
         onBeforeCleanup:
           userSettings.fileShareMode === "never"
@@ -629,13 +676,14 @@ export const downloadCommand: MiddlewareFn<Filter<Context, "message">> = async (
                   if (url) musicShareUrls.push(url);
                 }
               },
-        sendMedia: (variant) =>
+        sendMedia: (variant, caption) =>
           ctx.replyWithAudio(
             new InputFile(
               variant.path,
               variant.payload.filename || variant.payload.name,
             ),
             {
+              caption,
               duration: variant.payload.durationSeconds,
               title: variant.payload.name,
               performer: variant.payload.performer,

@@ -101,6 +101,92 @@ export async function sendChunkedLinks(
   }
 }
 
+// telegram takes no more than this under a photo, video or audio file
+export const MAX_CAPTION_LENGTH = 1024;
+// closes a caption whose rest follows in the next message
+const CAPTION_CONTINUATION = "…";
+// how far back from the limit a line or word break is still preferred
+const CAPTION_BREAK_WINDOW = 200;
+
+export type SplitDescription = {
+  // what fits under the media; empty when there is nothing to caption
+  caption: string;
+  // what didn't fit, to be sent as a message of its own
+  remainder: string;
+};
+
+// moves an index that would cut through a character, an emoji plus whatever
+// is joined to it, back to where that character starts
+function snapToCharacterStart(text: string, index: number): number {
+  if (index <= 0 || index >= text.length) {
+    return index;
+  }
+
+  if (typeof Intl.Segmenter === "function") {
+    const segmenter = new Intl.Segmenter(undefined, {
+      granularity: "grapheme",
+    });
+    const start = segmenter.segment(text).containing(index)?.index;
+    if (start) return start;
+  }
+
+  // Even a single oversized grapheme must make progress. Keep pairs intact.
+  const preceding = text.charCodeAt(index - 1);
+  return preceding >= 0xd800 && preceding <= 0xdbff ? index - 1 : index;
+}
+
+function findCaptionCut(text: string, limit: number): number {
+  const hardCut = snapToCharacterStart(text, limit);
+  const window = text.slice(
+    Math.max(0, hardCut - CAPTION_BREAK_WINDOW),
+    hardCut,
+  );
+  // a cut after a whole line reads best, one between words next best
+  const lineBreak = window.lastIndexOf("\n");
+  const wordBreak = window.search(/\s\S*$/);
+  const preferred = lineBreak >= 0 ? lineBreak + 1 : wordBreak;
+
+  // with no break anywhere near, or one that would leave only a sliver
+  // behind, cut right at the limit instead
+  return preferred > 0
+    ? snapToCharacterStart(text, hardCut - window.length + preferred)
+    : hardCut;
+}
+
+export function splitDescription(
+  description: string | null | undefined,
+): SplitDescription {
+  const text = (description ?? "").toWellFormed().trim();
+  if (!text) {
+    return { caption: "", remainder: "" };
+  }
+
+  if (text.length <= MAX_CAPTION_LENGTH) {
+    return { caption: text, remainder: "" };
+  }
+
+  const cut = findCaptionCut(
+    text,
+    MAX_CAPTION_LENGTH - CAPTION_CONTINUATION.length,
+  );
+
+  return {
+    caption: `${text.slice(0, cut).trimEnd()}${CAPTION_CONTINUATION}`,
+    remainder: text.slice(cut).trimStart(),
+  };
+}
+
+export function splitDescriptionRemainder(text: string): string[] {
+  const messages: string[] = [];
+  while (text.length > MAX_LINK_MESSAGE_LENGTH) {
+    const cut = findCaptionCut(text, MAX_LINK_MESSAGE_LENGTH);
+    messages.push(text.slice(0, cut).trimEnd());
+    text = text.slice(cut).trimStart();
+  }
+  if (text) messages.push(text);
+  return messages;
+}
+
 export function generateVideoLinksEntry(
   variant: VideoVariant,
   best?: VideoVariant,

@@ -539,6 +539,9 @@ export async function downloadContent(
       );
     }
 
+    if (context.extractDescription) {
+      res.description = resolved.description;
+    }
     return await attachVideoThumbnails({
       res,
       cleanup: () => {

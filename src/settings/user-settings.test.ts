@@ -10,6 +10,7 @@ import {
   parseMusicSearchProviderInput,
   parseYoutubePresetInput,
   shouldUseSpoiler,
+  updateUserExtractDescription,
   updateUserFileShareMode,
   updateUserMusicSearchProvider,
   updateUserMusicSearchWithCookies,
@@ -102,6 +103,27 @@ describe("user settings", () => {
     const settings = getDefaultUserSettings();
 
     expect(settings.platformPreferences.music.searchWithCookies).toBe(false);
+  });
+
+  test("returns extract description default", () => {
+    expect(getDefaultUserSettings().extractDescription).toBe(false);
+  });
+
+  test("persists extract description and keeps it across other updates", () => {
+    const userId = 109;
+    updateUserExtractDescription(userId, true);
+    updateUserVerboseOutput(userId, true);
+    updateUserSpoilerMode(userId, "all");
+
+    const settings = getUserSettings(userId);
+
+    expect(settings.extractDescription).toBe(true);
+    expect(settings.verboseOutput).toBe(true);
+    expect(settings.spoilerMode).toBe("all");
+
+    expect(getUserSettings(110).extractDescription).toBe(false);
+    updateUserExtractDescription(userId, false);
+    expect(getUserSettings(userId).extractDescription).toBe(false);
   });
 
   test("returns file share mode default", () => {

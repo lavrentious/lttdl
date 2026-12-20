@@ -9,6 +9,8 @@ import type {
 export type ResolveContext = {
   tiktokProviders?: string[];
   youtubePreset?: YoutubePreset;
+  // Opt in to fetching the author's caption (currently TikTok only).
+  extractDescription?: boolean;
 };
 
 export interface PlatformHandler {
